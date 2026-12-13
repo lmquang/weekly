@@ -1,197 +1,635 @@
 ---
 import { getCollection } from 'astro:content';
 import Layout from '../layouts/Layout.astro';
-import { getIssueNumber, getIssueSummary, getIssueTitle } from '../lib/issues';
+import {
+	getIssueCoverCaption,
+	getIssueImage,
+	getIssueNumber,
+	getIssueSummary,
+	getIssueTitle,
+	getReadingTime,
+} from '../lib/issues';
 
-const pageDescription = 'Bản dịch tiếng Việt của các bản tin công nghệ hàng tuần về AI, lập trình, sản phẩm, Internet và xu hướng tương lai.';
+const pageDescription =
+	'Bản dịch tiếng Việt của các bản tin công nghệ hàng tuần về AI, lập trình, sản phẩm, Internet và xu hướng tương lai.';
 
 const allIssues = await getCollection('issues');
-// Sort by issue number descending
 const sortedIssues = allIssues.sort((a, b) => {
-    const numA = parseInt(getIssueNumber(a) || '0');
-    const numB = parseInt(getIssueNumber(b) || '0');
-    return numB - numA;
+	const numA = parseInt(getIssueNumber(a) || '0', 10);
+	const numB = parseInt(getIssueNumber(b) || '0', 10);
+	return numB - numA;
 });
 
-// Pre-render data for all sorted issues
 const processedIssues = sortedIssues.map((issue) => {
 	const date = issue.data.date;
-    return {
-        ...issue,
-        displayTitle: getIssueTitle(issue),
-		dateLabel: date instanceof Date ? date.toISOString().slice(0, 10) : date,
-        summary: getIssueSummary(issue)
-    };
+	const tags = (issue.data.tags ?? []).map((t) => t.trim()).filter(Boolean);
+	return {
+		...issue,
+		issueNumber: getIssueNumber(issue),
+		displayTitle: getIssueTitle(issue),
+		dateLabel: date instanceof Date ? date.toISOString().slice(0, 10) : date ?? '',
+		summary: getIssueSummary(issue),
+		image: getIssueImage(issue),
+		coverCaption: getIssueCoverCaption(issue),
+		readingTime: getReadingTime(issue.body ?? ''),
+		tags,
+		normalizedTags: tags.map((t) => t.toLowerCase()),
+	};
 });
+
+const [leadIssue, ...archiveIssues] = processedIssues;
+
+// Compute top recurring topics for the filter strip
+const tagFrequency = new Map<string, { label: string; count: number }>();
+for (const issue of archiveIssues) {
+	const seenInIssue = new Set<string>();
+	for (const rawTag of issue.tags) {
+		const key = rawTag.toLowerCase();
+		if (seenInIssue.has(key)) continue;
+		seenInIssue.add(key);
+		const existing = tagFrequency.get(key);
+		if (existing) {
+			existing.count += 1;
+		} else {
+			tagFrequency.set(key, { label: rawTag, count: 1 });
+		}
+	}
+}
+
+const topTopics = Array.from(tagFrequency.entries())
+	.sort((a, b) => b[1].count - a[1].count)
+	.slice(0, 6)
+	.map(([key, value]) => ({ key, label: value.label }));
 ---
 
-<Layout title="Timeline: Our History in Tech" description={pageDescription}>
-	<header class="mb-16 sm:mb-24 text-center">
-		<h1 class="text-3xl sm:text-4xl md:text-5xl font-medium tracking-tight">Timeline: Our History in Tech</h1>
-		<p class="mt-4 text-gray-500 max-w-lg mx-auto">Khám phá hành trình công nghệ qua các bản tin hàng tuần.</p>
-	</header>
-	
-	<section class="relative">
-		<!-- Constant vertical line background -->
-		<div class="absolute left-[113px] md:left-[177px] top-4 bottom-10 w-px bg-black/10 dark:bg-white/10 pointer-events-none"></div>
-		
-		<div class="flex flex-col" id="issue-timeline">
-			{processedIssues.map((issue, index) => {
-				const issueNumber = getIssueNumber(issue);
-				return (
-					<div class={`relative flex items-start gap-8 md:gap-16 pb-14 sm:pb-16 md:pb-20 last:pb-10 group timeline-item ${index >= 10 ? 'hidden' : ''}`} data-index={index}>
-						{/* Left side: Issue Info */}
-						<div class="w-24 md:w-40 flex flex-col items-end text-right flex-shrink-0 pt-[7px]">
-							<h3 class="text-sm sm:text-base md:text-lg font-medium text-black dark:text-white group-hover:text-link transition-colors leading-none">Issue #{issueNumber}</h3>
-							<p class="text-[11px] md:text-xs text-gray-500 mt-2 uppercase tracking-wider">{issue.dateLabel ?? 'Weekly News'}</p>
-							<p class="hidden text-[11px] md:text-xs text-gray-400 dark:text-gray-500 mt-1 tracking-wider issue-view-count" data-slug={issue.id}></p>
-						</div>
-
-						{/* Center: Timeline Node */}
-						<div class="absolute left-[104px] md:left-[168px] top-0 bottom-0 flex flex-col items-center">
-							<div class="w-5 h-5 rounded-full border-2 border-black dark:border-white bg-white dark:bg-black z-10 mt-[7px] ring-[6px] ring-white dark:ring-black group-hover:scale-110 transition-transform duration-300"></div>
-						</div>
-
-						{/* Right side: Content */}
-						<div class="flex-1 pl-2 sm:pl-4 md:pl-0 min-w-0">
-							<a href={`/issues/${issue.id}`} class="block">
-								<h2 class="text-xl md:text-3xl font-medium tracking-tight mb-4 leading-tight text-black dark:text-white hover:text-gray-600 dark:hover:text-gray-300 transition-colors">
-									{issue.displayTitle}
-								</h2>
-								<p class="text-gray-600 dark:text-gray-500 leading-relaxed text-sm md:text-base max-w-xl mb-8">
-									{issue.summary}
-								</p>
-								<span class="inline-block bg-black dark:bg-white text-white dark:text-black px-6 py-2.5 rounded-md font-semibold text-xs hover:opacity-80 dark:hover:bg-gray-200 transition-all duration-300 transform hover:-translate-y-0.5 active:translate-y-0 cursor-pointer">
-									{index === 0 ? "Read Latest Issue" : "Read Issue"}
-								</span>
-							</a>
-						</div>
+<Layout title="Bản tin công nghệ hàng tuần" description={pageDescription}>
+	{leadIssue && (
+		<section class="lead-section" aria-label="Số mới nhất">
+			<div class="lead-grid">
+				<div class="lead-copy">
+					<div class="kicker">
+						<span>Số #{leadIssue.issueNumber}</span>
+						{leadIssue.dateLabel && <span class="kicker-meta">· {leadIssue.dateLabel}</span>}
+						<span class="kicker-meta">· Đọc {leadIssue.readingTime} phút</span>
+						<span class="kicker-meta hidden issue-view-count" data-slug={leadIssue.id} data-prefix="· "></span>
 					</div>
-				);
-			})}
+
+					<h1 class="lead-headline">
+						<a href={`/issues/${leadIssue.id}`}>{leadIssue.displayTitle}</a>
+					</h1>
+
+					<p class="lead-summary">{leadIssue.summary}</p>
+
+					<div class="lead-actions">
+						<a href={`/issues/${leadIssue.id}`} class="btn-primary">Đọc số mới nhất →</a>
+						{leadIssue.tags.length > 0 && (
+							<div class="tag-row" aria-label="Chủ đề nổi bật">
+								{leadIssue.tags.slice(0, 3).map((tag) => (
+									<button
+										type="button"
+										class="tag-chip"
+										data-filter-shortcut={tag.toLowerCase()}
+									>
+										{tag}
+									</button>
+								))}
+							</div>
+						)}
+					</div>
+				</div>
+
+				{leadIssue.image && (
+					<figure class="lead-figure">
+						<a href={`/issues/${leadIssue.id}`} class="lead-img-link" aria-label={leadIssue.displayTitle}>
+							<img
+								src={leadIssue.image}
+								alt={leadIssue.coverCaption || leadIssue.displayTitle}
+								fetchpriority="high"
+								decoding="async"
+							/>
+						</a>
+						{leadIssue.coverCaption && (
+							<figcaption class="lead-caption">
+								Ảnh bìa #{leadIssue.issueNumber} — {leadIssue.coverCaption}
+							</figcaption>
+						)}
+					</figure>
+				)}
+			</div>
+		</section>
+	)}
+
+	<section class="index-section" aria-label="Các số gần đây">
+		<div class="index-head">
+			<div>
+				<h2 class="index-title">Các số gần đây</h2>
+				<p class="index-count" id="issue-filter-status">{archiveIssues.length} số trong mục lục</p>
+			</div>
+
+			{topTopics.length > 0 && (
+				<div class="filter-strip" role="group" aria-label="Lọc theo chủ đề">
+					<button type="button" class="tag-chip is-active" data-filter="all" aria-pressed="true">
+						Tất cả
+					</button>
+					{topTopics.map((topic) => (
+						<button type="button" class="tag-chip" data-filter={topic.key} aria-pressed="false">
+							{topic.label}
+						</button>
+					))}
+				</div>
+			)}
+		</div>
+
+		<div class="issue-list" id="issue-timeline">
+			{archiveIssues.map((issue, index) => (
+				<article
+					class={`issue-row timeline-item ${index >= 10 ? 'is-hidden' : ''}`}
+					data-index={index}
+					data-tags={issue.normalizedTags.join('|')}
+				>
+					<div class="issue-meta-col">
+						<a href={`/issues/${issue.id}`} class="issue-num">Issue #{issue.issueNumber}</a>
+						{issue.dateLabel && <span>{issue.dateLabel}</span>}
+						<span>Đọc {issue.readingTime} phút</span>
+						<span class="hidden issue-view-count" data-slug={issue.id}></span>
+					</div>
+
+					<div class="issue-body-col">
+						<h3 class="issue-heading">
+							<a href={`/issues/${issue.id}`}>{issue.displayTitle}</a>
+						</h3>
+						<p class="issue-excerpt">{issue.summary}</p>
+						{issue.tags.length > 0 && (
+							<div class="tag-row">
+								{issue.tags.slice(0, 3).map((tag) => (
+									<span class="tag-chip">{tag}</span>
+								))}
+							</div>
+						)}
+					</div>
+
+					{issue.image ? (
+						<a href={`/issues/${issue.id}`} class="issue-thumb" aria-label={issue.displayTitle}>
+							<img
+								src={issue.image}
+								alt={issue.displayTitle}
+								loading="lazy"
+								decoding="async"
+							/>
+						</a>
+					) : (
+						<div class="issue-thumb-empty" aria-hidden="true"></div>
+					)}
+				</article>
+			))}
+		</div>
+
+		<p id="issue-empty-filter" class="index-empty is-hidden">
+			Chưa có số nào khớp với chủ đề này.
+		</p>
+
+		<div class="load-more-wrap">
+			<button id="load-more" type="button" class="btn-primary">
+				Xem thêm số cũ
+			</button>
+			<a href="/issues/" class="archive-all-link">Xem toàn bộ danh mục →</a>
 		</div>
 	</section>
 
-	<div class="mt-12 flex justify-center">
-		<button id="load-more" class="px-10 py-3 rounded-md bg-black dark:bg-white text-white dark:text-black font-bold text-[11px] uppercase tracking-widest hover:opacity-80 dark:hover:bg-gray-200 transition-all duration-300 min-w-[160px] flex items-center justify-center gap-3 active:scale-95 disabled:opacity-50 cursor-pointer">
-			<span class="loader hidden w-3 h-3 border-2 border-white/30 dark:border-black/30 border-t-white dark:border-t-black rounded-full animate-spin"></span>
-			<span class="btn-text">Load More</span>
-		</button>
-	</div>
-
 	<script>
 		const timelineStateKey = 'weekly:index-timeline-state';
-		let currentIndex = 10;
 		const batchSize = 10;
+		let visibleLimit = 10;
+		let activeFilter = 'all';
+
 		const issueTimeline = document.getElementById('issue-timeline');
 		const loadMoreBtn = document.getElementById('load-more');
-		const btnText = loadMoreBtn?.querySelector('.btn-text');
-		const loader = loadMoreBtn?.querySelector('.loader');
-		const items = document.querySelectorAll('.timeline-item');
+		const emptyFilterEl = document.getElementById('issue-empty-filter');
+		const statusEl = document.getElementById('issue-filter-status');
+		const filterButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-filter]'));
+		const shortcutButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-filter-shortcut]'));
+		const items = Array.from(document.querySelectorAll<HTMLElement>('.timeline-item'));
 
-		const updateLoadMoreVisibility = () => {
-			if (loadMoreBtn && currentIndex >= items.length) loadMoreBtn.style.display = 'none';
+		const matchesFilter = (item: HTMLElement, filter: string) => {
+			if (filter === 'all') return true;
+			const tags = (item.dataset.tags ?? '').split('|');
+			return tags.includes(filter);
 		};
 
-		const revealItems = (nextItems, animate) => {
-			nextItems.forEach(item => {
-				item.classList.remove('hidden');
+		const applyVisibility = () => {
+			const matching = items.filter((item) => matchesFilter(item, activeFilter));
 
-				if (!animate) return;
-
-				item.style.opacity = '0';
-				item.style.transform = 'translateY(20px)';
-				requestAnimationFrame(() => {
-					item.style.transition = 'opacity 0.6s ease, transform 0.6s ease';
-					item.style.opacity = '1';
-					item.style.transform = 'translateY(0)';
-				});
+			items.forEach((item) => {
+				item.classList.add('is-hidden');
 			});
+
+			matching.slice(0, visibleLimit).forEach((item) => {
+				item.classList.remove('is-hidden');
+			});
+
+			if (emptyFilterEl) {
+				emptyFilterEl.classList.toggle('is-hidden', matching.length > 0);
+			}
+
+			if (loadMoreBtn) {
+				loadMoreBtn.classList.toggle('is-hidden', visibleLimit >= matching.length);
+			}
+
+			if (statusEl) {
+				statusEl.textContent =
+					activeFilter === 'all'
+						? `${matching.length} số trong mục lục`
+						: `${matching.length} số thuộc chủ đề “${activeFilter}”`;
+			}
+		};
+
+		const setFilter = (nextFilter: string) => {
+			activeFilter = nextFilter;
+			visibleLimit = batchSize;
+
+			filterButtons.forEach((btn) => {
+				const isSelected = btn.dataset.filter === activeFilter;
+				btn.classList.toggle('is-active', isSelected);
+				btn.setAttribute('aria-pressed', String(isSelected));
+			});
+
+			applyVisibility();
 		};
 
 		const saveTimelineState = () => {
-			sessionStorage.setItem(timelineStateKey, JSON.stringify({
-				pathname: window.location.pathname,
-				scrollY: window.scrollY,
-				visibleCount: Math.min(currentIndex, items.length),
-			}));
+			try {
+				sessionStorage.setItem(
+					timelineStateKey,
+					JSON.stringify({
+						pathname: window.location.pathname,
+						scrollY: window.scrollY,
+						visibleCount: visibleLimit,
+						activeFilter,
+					})
+				);
+			} catch {
+				// Ignore storage errors.
+			}
 		};
 
 		const restoreTimelineState = () => {
-			const rawState = sessionStorage.getItem(timelineStateKey);
-			if (!rawState) return;
-
 			try {
+				const rawState = sessionStorage.getItem(timelineStateKey);
+				if (!rawState) return;
 				const state = JSON.parse(rawState);
 				if (state.pathname !== window.location.pathname) return;
 
-				const visibleCount = Math.min(Number(state.visibleCount) || currentIndex, items.length);
-				if (visibleCount > currentIndex) {
-					revealItems(Array.from(items).slice(currentIndex, visibleCount), false);
-					currentIndex = visibleCount;
+				if (typeof state.activeFilter === 'string') {
+					activeFilter = state.activeFilter;
+					filterButtons.forEach((btn) => {
+						const isSelected = btn.dataset.filter === activeFilter;
+						btn.classList.toggle('is-active', isSelected);
+						btn.setAttribute('aria-pressed', String(isSelected));
+					});
 				}
 
-				updateLoadMoreVisibility();
+				if (Number.isFinite(Number(state.visibleCount))) {
+					visibleLimit = Math.max(batchSize, Number(state.visibleCount));
+				}
+
+				applyVisibility();
 				requestAnimationFrame(() => window.scrollTo(0, Number(state.scrollY) || 0));
 			} catch {
 				sessionStorage.removeItem(timelineStateKey);
 			}
 		};
 
-		restoreTimelineState();
-		updateLoadMoreVisibility();
-
-		loadMoreBtn?.addEventListener('click', () => {
-			// Show loading state
-			if (btnText) btnText.textContent = 'Loading...';
-			if (loader) loader.classList.remove('hidden');
-			loadMoreBtn.setAttribute('disabled', 'true');
-
-			setTimeout(() => {
-				const nextBatch = Array.from(items).slice(currentIndex, currentIndex + batchSize);
-				revealItems(nextBatch, true);
-
-				currentIndex += batchSize;
-
-				// Reset button state
-				if (btnText) btnText.textContent = 'Load More';
-				if (loader) loader.classList.add('hidden');
-				loadMoreBtn.removeAttribute('disabled');
-
-				if (currentIndex >= items.length) {
-					loadMoreBtn.style.display = 'none';
-				}
-			}, 800);
+		filterButtons.forEach((btn) => {
+			btn.addEventListener('click', () => {
+				setFilter(btn.dataset.filter ?? 'all');
+			});
 		});
 
-		issueTimeline?.addEventListener('click', (event) => {
-			const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
-			if (!link) return;
+		shortcutButtons.forEach((btn) => {
+			btn.addEventListener('click', () => {
+				const targetTag = btn.dataset.filterShortcut ?? 'all';
+				const hasFilterBtn = filterButtons.some((b) => b.dataset.filter === targetTag);
+				setFilter(hasFilterBtn ? targetTag : 'all');
+				document.querySelector('.index-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+			});
+		});
 
-			const url = new URL(link.href, window.location.href);
-			if (url.origin === window.location.origin && url.pathname.startsWith('/issues/')) {
-				saveTimelineState();
-			}
-		}, true);
+		loadMoreBtn?.addEventListener('click', () => {
+			visibleLimit += batchSize;
+			applyVisibility();
+		});
 
-		const viewCountEls = document.querySelectorAll('.issue-view-count[data-slug]');
+		issueTimeline?.addEventListener(
+			'click',
+			(event) => {
+				const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
+				if (!link) return;
+				const href = link.getAttribute('href') ?? '';
+				if (href.startsWith('/issues/')) {
+					saveTimelineState();
+				}
+			},
+			true
+		);
+
+		restoreTimelineState();
+		applyVisibility();
+
+		// Fetch view counts cleanly
+		const viewCountEls = document.querySelectorAll<HTMLElement>('.issue-view-count[data-slug]');
 		if (viewCountEls.length > 0) {
 			fetch('/api/views')
 				.then((res) => (res.ok ? res.json() : null))
-				.then((data) => {
+				.then((data: { views?: Record<string, number> } | null) => {
 					if (!data || typeof data.views !== 'object' || !data.views) return;
 					const formatter = new Intl.NumberFormat('vi-VN');
 					viewCountEls.forEach((el) => {
 						const slug = el.getAttribute('data-slug');
 						if (!slug) return;
-						const count = typeof data.views[slug] === 'number' ? data.views[slug] : 0;
-						el.textContent = `${formatter.format(count)} ${count === 1 ? 'view' : 'views'}`;
+						const count = typeof data.views?.[slug] === 'number' ? data.views[slug] : 0;
+						const prefix = el.getAttribute('data-prefix') ?? '';
+						el.textContent = `${prefix}${formatter.format(count)} ${count === 1 ? 'lượt xem' : 'lượt xem'}`;
 						el.classList.remove('hidden');
 					});
 				})
 				.catch(() => {
-					// Keep hidden when API is unavailable.
+					// Keep hidden when API is unavailable locally.
 				});
 		}
 	</script>
 </Layout>
+
+<style>
+	/* Hallmark · genre: editorial · macrostructure: Index-First · design-system: design.md */
+	.lead-section {
+		padding-bottom: var(--space-xl);
+		border-bottom: 2px solid var(--color-rule-strong);
+	}
+
+	.lead-grid {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: var(--space-lg);
+		align-items: start;
+	}
+
+	.lead-headline {
+		margin-top: var(--space-xs);
+		margin-bottom: var(--space-sm);
+		font-size: var(--text-display);
+		line-height: 1.1;
+	}
+
+	.lead-headline a {
+		color: var(--color-ink);
+		text-decoration: none;
+		transition: color var(--dur-short) var(--ease-out);
+	}
+
+	.lead-headline a:hover {
+		color: var(--color-accent);
+	}
+
+	.lead-summary {
+		margin: 0 0 var(--space-md);
+		font-size: var(--text-md);
+		line-height: 1.65;
+		color: var(--color-ink-2);
+		max-width: 58ch;
+	}
+
+	.lead-actions {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-sm) var(--space-md);
+	}
+
+	.tag-row {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-3xs);
+	}
+
+	.lead-figure {
+		margin: 0;
+	}
+
+	.lead-img-link {
+		display: block;
+		width: 100%;
+		aspect-ratio: 16 / 10;
+		background-color: var(--color-paper-2);
+		border: 1px solid var(--color-rule);
+		overflow: hidden;
+	}
+
+	.lead-img-link img {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+		display: block;
+	}
+
+	.lead-caption {
+		margin-top: var(--space-2xs);
+		font-size: var(--text-xs);
+		line-height: 1.5;
+		color: var(--color-muted);
+	}
+
+	.index-section {
+		padding-top: var(--space-xl);
+	}
+
+	.index-head {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-sm);
+		padding-bottom: var(--space-sm);
+		border-bottom: 1px solid var(--color-rule);
+	}
+
+	.index-title {
+		font-size: var(--text-xl);
+		margin: 0;
+	}
+
+	.index-count {
+		margin: var(--space-3xs) 0 0;
+		font-family: var(--font-outlier);
+		font-size: var(--text-xs);
+		color: var(--color-muted);
+	}
+
+	.filter-strip {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2xs);
+		align-items: center;
+	}
+
+	.issue-list {
+		display: flex;
+		flex-direction: column;
+	}
+
+	.issue-row {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: var(--space-xs);
+		padding-block: var(--space-lg);
+		border-bottom: 1px solid var(--color-rule);
+		align-items: start;
+	}
+
+	.issue-row.is-hidden {
+		display: none;
+	}
+
+	.issue-meta-col {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: var(--space-2xs) var(--space-sm);
+		font-family: var(--font-outlier);
+		font-size: var(--text-xs);
+		color: var(--color-muted);
+	}
+
+	.issue-num {
+		font-size: var(--text-sm);
+		font-weight: 600;
+		color: var(--color-ink);
+		text-decoration: none;
+		white-space: nowrap;
+	}
+
+	.issue-num:hover {
+		color: var(--color-accent);
+	}
+
+	.issue-heading {
+		margin: 0 0 var(--space-2xs);
+		font-size: clamp(1.3rem, 2.5vw, 1.7rem);
+		line-height: 1.2;
+	}
+
+	.issue-heading a {
+		color: var(--color-ink);
+		text-decoration: none;
+		transition: color var(--dur-short) var(--ease-out);
+	}
+
+	.issue-heading a:hover {
+		color: var(--color-accent);
+	}
+
+	.issue-excerpt {
+		margin: 0 0 var(--space-sm);
+		font-size: var(--text-md);
+		line-height: 1.62;
+		color: var(--color-ink-2);
+		max-width: 60ch;
+	}
+
+	.issue-thumb {
+		display: block;
+		width: 100%;
+		max-width: 22rem;
+		aspect-ratio: 16 / 10;
+		margin-top: var(--space-2xs);
+		background-color: var(--color-paper-2);
+		border: 1px solid var(--color-rule);
+		overflow: hidden;
+	}
+
+	.issue-thumb img {
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+		display: block;
+	}
+
+	.issue-thumb-empty {
+		display: none;
+	}
+
+	.index-empty {
+		padding-block: var(--space-xl);
+		text-align: center;
+		color: var(--color-muted);
+		font-size: var(--text-sm);
+	}
+
+	.index-empty.is-hidden {
+		display: none;
+	}
+
+	.load-more-wrap {
+		margin-top: var(--space-xl);
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-sm);
+	}
+
+	.load-more-wrap .is-hidden {
+		display: none;
+	}
+
+	.archive-all-link {
+		font-family: var(--font-outlier);
+		font-size: var(--text-xs);
+		text-transform: uppercase;
+		letter-spacing: 0.06em;
+		color: var(--color-ink);
+		text-decoration: none;
+		border-bottom: 1px solid var(--color-rule-strong);
+		padding-bottom: 2px;
+		white-space: nowrap;
+	}
+
+	.archive-all-link:hover {
+		color: var(--color-accent);
+		border-bottom-color: var(--color-accent);
+	}
+
+	@media (min-width: 54rem) {
+		.lead-grid {
+			grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+			gap: var(--space-xl);
+		}
+
+		.lead-summary {
+			font-size: var(--text-lg);
+		}
+
+		.index-head {
+			flex-direction: row;
+			align-items: flex-end;
+			justify-content: space-between;
+		}
+
+		.issue-row {
+			grid-template-columns: 8.5rem minmax(0, 1fr) 11.5rem;
+			gap: var(--space-lg);
+		}
+
+		.issue-meta-col {
+			flex-direction: column;
+			gap: var(--space-3xs);
+			padding-top: 0.25rem;
+		}
+
+		.issue-thumb {
+			max-width: none;
+			margin-top: 0;
+		}
+
+		.issue-thumb-empty {
+			display: block;
+		}
+	}
+</style>

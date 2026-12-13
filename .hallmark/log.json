@@ -1,0 +1,13 @@
+[
+  {
+    "date": "2026-12-13",
+    "scope": "app",
+    "genre": "editorial",
+    "macrostructure": "Index-First + Long Document",
+    "theme": "Newsprint",
+    "nav": "N6",
+    "footer": "Ft4",
+    "enrichment": "none",
+    "brief": "Tech Memo Vietnamese weekly blog full UI redesign (Newsprint Broadsheet, light default)"
+  }
+]
