@@ -264,7 +264,6 @@ const topTopics = Array.from(tagFrequency.entries())
 						pathname: window.location.pathname,
 						scrollY: window.scrollY,
 						visibleCount: visibleLimit,
-						activeFilter,
 					})
 				);
 			} catch {
@@ -274,19 +273,13 @@ const topTopics = Array.from(tagFrequency.entries())
 
 		const restoreTimelineState = () => {
 			try {
+				const navEntry = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
 				const rawState = sessionStorage.getItem(timelineStateKey);
-				if (!rawState) return;
+				sessionStorage.removeItem(timelineStateKey);
+
+				if (!rawState || navEntry?.type !== 'back_forward') return;
 				const state = JSON.parse(rawState);
 				if (state.pathname !== window.location.pathname) return;
-
-				if (typeof state.activeFilter === 'string') {
-					activeFilter = state.activeFilter;
-					filterButtons.forEach((btn) => {
-						const isSelected = btn.dataset.filter === activeFilter;
-						btn.classList.toggle('is-active', isSelected);
-						btn.setAttribute('aria-pressed', String(isSelected));
-					});
-				}
 
 				if (Number.isFinite(Number(state.visibleCount))) {
 					visibleLimit = Math.max(batchSize, Number(state.visibleCount));
@@ -348,7 +341,7 @@ const topTopics = Array.from(tagFrequency.entries())
 						if (!slug) return;
 						const count = typeof data.views?.[slug] === 'number' ? data.views[slug] : 0;
 						const prefix = el.getAttribute('data-prefix') ?? '';
-						el.textContent = `${prefix}${formatter.format(count)} ${count === 1 ? 'lượt xem' : 'lượt xem'}`;
+						el.textContent = `${prefix}${formatter.format(count)} ${count === 1 ? 'View' : 'Views'}`;
 						el.classList.remove('hidden');
 					});
 				})

@@ -451,7 +451,7 @@ const relatedIssues = sortedIssues
 						}
 					}
 
-					viewCountEl.textContent = `${new Intl.NumberFormat('vi-VN').format(data.views)} lượt xem`;
+					viewCountEl.textContent = `${new Intl.NumberFormat('vi-VN').format(data.views)} ${data.views === 1 ? 'View' : 'Views'}`;
 					viewCountWrap.classList.remove('hidden');
 				})
 				.catch(() => {
