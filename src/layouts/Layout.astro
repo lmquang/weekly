@@ -19,18 +19,23 @@ const {
 	type = 'website',
 	jsonLd,
 } = Astro.props;
+
 const siteName = 'Tech Memo';
 const pageTitle = `${title} | ${siteName}`;
 const canonicalUrl = canonical ?? new URL(Astro.url.pathname, Astro.site).toString();
 const imageUrl = image ? new URL(image, Astro.site).toString() : undefined;
 const googleAnalyticsId = 'G-17ESC9MW85';
+const pathname = Astro.url.pathname;
+const isHome = pathname === '/';
+const isArchive = pathname === '/issues' || pathname === '/issues/';
+const isAbout = pathname === '/about' || pathname === '/about/';
 ---
 
 <!doctype html>
-<html lang="vi" class="dark">
+<html lang="vi">
 	<head>
 		<meta charset="UTF-8" />
-		<meta name="viewport" content="width=device-width" />
+		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 		<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 		<meta name="generator" content={Astro.generator} />
 		<meta name="referrer" content="no-referrer-when-downgrade" />
@@ -38,6 +43,9 @@ const googleAnalyticsId = 'G-17ESC9MW85';
 		<meta name="robots" content="index, follow" />
 		<link rel="canonical" href={canonicalUrl} />
 		<link rel="alternate" type="application/rss+xml" title={`${siteName} RSS`} href={new URL('/rss.xml', Astro.site).toString()} />
+		<link rel="preconnect" href="https://fonts.googleapis.com" />
+		<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+		<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,400&display=swap" rel="stylesheet" />
 		<meta property="og:site_name" content={siteName} />
 		<meta property="og:title" content={pageTitle} />
 		<meta property="og:description" content={description} />
@@ -77,71 +85,370 @@ const googleAnalyticsId = 'G-17ESC9MW85';
 		<title>{pageTitle}</title>
 		<script is:inline>
 			const theme = (() => {
-				if (typeof localStorage !== 'undefined' && localStorage.getItem('theme')) {
-					return localStorage.getItem('theme');
+				try {
+					const stored = localStorage.getItem('theme');
+					if (stored === 'dark' || stored === 'light') return stored;
+				} catch {
+					// Ignore storage errors in restricted browsing modes.
 				}
-				if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
-					return 'dark';
-				}
-				return 'dark'; // Default to dark as per sketch
+				return 'light';
 			})();
-		
+
 			if (theme === 'dark') {
 				document.documentElement.classList.add('dark');
 			} else {
 				document.documentElement.classList.remove('dark');
 			}
-			window.localStorage.setItem('theme', theme);
 		</script>
 	</head>
-	<body class="min-h-screen flex flex-col font-sans selection:bg-black selection:text-white dark:selection:bg-white dark:selection:text-black antialiased">
-		<header class="border-b border-black/5 dark:border-white/5 sticky top-0 z-50 bg-white/80 dark:bg-[#0c0c0c]/80 backdrop-blur-md transition-colors duration-300">
-			<nav class="flex flex-row items-start md:items-center justify-between px-4 sm:px-6 py-6 sm:py-8 max-w-5xl mx-auto w-full gap-4">
-				<div class="flex flex-col">
-					<a href="/" class="text-2xl font-semibold tracking-tight text-black dark:text-white hover:opacity-80 transition-opacity">Tech Memo</a>
-					<p class="text-[10px] text-gray-500 uppercase tracking-[0.2em] font-bold mt-1">Technology & Future Trends</p>
-				</div>
-				<div class="ml-auto flex items-center justify-end gap-4 md:gap-6 text-sm font-medium text-gray-500 dark:text-gray-400 pt-3 md:pt-0">
-					<div class="relative group hidden md:block">
-						<div class="absolute -bottom-1.5 left-0 w-full h-[2px] bg-black dark:bg-white rounded-full"></div>
+	<body class="min-h-dvh flex flex-col">
+		<header class="masthead">
+			<div class="site-shell">
+				<div class="masthead-top">
+					<span class="masthead-meta-label">
+						<span class="masthead-meta-short">Weekly · VI</span>
+						<span class="masthead-meta-full">Bản tin công nghệ hàng tuần · Ruanyifeng Weekly</span>
+					</span>
+
+					<div class="masthead-actions">
+						<button id="issue-search-trigger" class="masthead-search-btn" aria-label="Tìm kiếm số Weekly" type="button">
+							<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>
+							<span>Tìm kiếm</span>
+							<kbd class="masthead-kbd">⌘K</kbd>
+						</button>
+
+						<button id="theme-toggle" class="masthead-theme-btn" aria-label="Đổi giao diện sáng tối" type="button">
+							<svg class="icon-sun" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
+							<svg class="icon-moon" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+							<span class="theme-label-dark">Sáng</span>
+							<span class="theme-label-light">Tối</span>
+						</button>
 					</div>
-					<button id="issue-search-trigger" class="group flex items-center gap-2 rounded-full border border-black/10 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.04] px-3 py-1.5 text-xs text-black dark:text-white hover:border-black/20 dark:hover:border-white/20 hover:bg-black/[0.04] dark:hover:bg-white/[0.08] transition-all cursor-pointer" aria-label="Search issues" type="button">
-						<span>Search</span>
-						<kbd class="hidden sm:inline-flex items-center rounded-md bg-black/5 dark:bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold text-gray-500 dark:text-gray-300 group-hover:text-black dark:group-hover:text-white">⌘K</kbd>
-					</button>
-					<button id="theme-toggle" class="text-black dark:text-white hover:opacity-70 cursor-pointer transition-all" aria-label="Toggle theme">
-						<svg class="sun hidden dark:block" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
-						<svg class="moon block dark:hidden" xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
-					</button>
-					<script is:inline>
-						document.getElementById("theme-toggle").addEventListener("click", () => {
-							const element = document.documentElement;
-							element.classList.toggle("dark");
-							const isDark = element.classList.contains("dark");
-							localStorage.setItem("theme", isDark ? "dark" : "light");
-						});
-					</script>
 				</div>
-			</nav>
+
+				<div class="masthead-brand-row">
+					<a href="/" class="masthead-wordmark">Tech Memo</a>
+					<p class="masthead-tagline">AI, lập trình, sản phẩm và xu hướng tương lai</p>
+				</div>
+
+				<nav class="masthead-nav" aria-label="Điều hướng chính">
+					<div class="masthead-links">
+						<a href="/" class={`masthead-link ${isHome ? 'is-current' : ''}`} aria-current={isHome ? 'page' : undefined}>Mới nhất</a>
+						<a href="/issues/" class={`masthead-link ${isArchive ? 'is-current' : ''}`} aria-current={isArchive ? 'page' : undefined}>Lưu trữ</a>
+						<a href="/about/" class={`masthead-link ${isAbout ? 'is-current' : ''}`} aria-current={isAbout ? 'page' : undefined}>Giới thiệu</a>
+					</div>
+				</nav>
+			</div>
 		</header>
 
-		<main class="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 pt-10 sm:pt-16 pb-20 sm:pb-24">
-			<slot />
+		<main class="site-main">
+			<div class="site-shell">
+				<slot />
+			</div>
 		</main>
 
 		<IssueSearch />
 
-		<footer class="max-w-5xl mx-auto w-full px-4 sm:px-6 py-12 mt-auto border-t border-black/5 dark:border-white/5 transition-colors duration-300">
-			<div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 text-[11px] text-gray-500 uppercase tracking-widest font-semibold">
-				<div class="opacity-60 text-center sm:text-left leading-relaxed">
-					© {new Date().getFullYear()} Tech Memo.
-					Original by <a href="https://github.com/ruanyf/weekly" target="_blank" class="underline decoration-black/20 dark:decoration-white/20 underline-offset-4 hover:decoration-black dark:hover:decoration-white transition-all text-black dark:text-white">Ruan Yifeng</a>.
-					<br class="sm:hidden" />
-					Translated by <a href="https://github.com/lmquang" target="_blank" class="underline decoration-black/20 dark:decoration-white/20 underline-offset-4 hover:decoration-black dark:hover:decoration-white transition-all text-black dark:text-white">Quang</a>.
+		<footer class="colophon-wrap">
+			<div class="site-shell">
+				<div class="colophon">
+					<div class="colophon-info">
+						<div class="colophon-brand">Tech Memo</div>
+						<p class="colophon-desc">
+							© {new Date().getFullYear()} Tech Memo. Nguyên tác bởi{' '}
+							<a href="https://github.com/ruanyf/weekly" target="_blank" rel="noreferrer">Ruan Yifeng</a>.
+							Biên dịch tiếng Việt bởi{' '}
+							<a href="https://github.com/lmquang" target="_blank" rel="noreferrer">Quang</a>.
+						</p>
+					</div>
+					<div class="colophon-links">
+						<a href="/issues/">Lưu trữ</a>
+						<a href="/about/">Giới thiệu</a>
+						<a href="/rss.xml">RSS</a>
+						<a href="https://github.com/ruanyf/weekly" target="_blank" rel="noreferrer">GitHub</a>
+					</div>
 				</div>
-				<a href="/rss.xml" class="text-center sm:text-right underline decoration-black/20 dark:decoration-white/20 underline-offset-4 hover:decoration-black dark:hover:decoration-white transition-all text-black dark:text-white">RSS</a>
 			</div>
 		</footer>
 
+		<script is:inline>
+			document.getElementById('theme-toggle')?.addEventListener('click', () => {
+				const element = document.documentElement;
+				element.classList.toggle('dark');
+				const isDark = element.classList.contains('dark');
+				try {
+					localStorage.setItem('theme', isDark ? 'dark' : 'light');
+				} catch {
+					// Ignore storage errors.
+				}
+			});
+		</script>
 	</body>
 </html>
+
+<style>
+	/* Hallmark · genre: editorial · nav: N6 · footer: Ft4 · design-system: design.md */
+	.masthead {
+		padding-top: var(--space-sm);
+	}
+
+	.masthead-top {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-xs);
+		padding-bottom: var(--space-xs);
+		border-bottom: 1px solid var(--color-rule);
+	}
+
+	.masthead-meta-label {
+		font-family: var(--font-outlier);
+		font-size: var(--text-xs);
+		color: var(--color-muted);
+		text-transform: uppercase;
+		letter-spacing: 0.06em;
+		white-space: nowrap;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.masthead-meta-full {
+		display: none;
+	}
+
+	.masthead-brand-row {
+		padding-block: var(--space-sm);
+		text-align: center;
+	}
+
+	.masthead-wordmark {
+		display: inline-block;
+		font-family: var(--font-display);
+		font-style: normal;
+		font-weight: 700;
+		font-size: clamp(2rem, 5vw, 3.15rem);
+		letter-spacing: -0.03em;
+		line-height: 1.05;
+		color: var(--color-ink);
+		text-decoration: none;
+		white-space: nowrap;
+	}
+
+	.masthead-wordmark:hover {
+		color: var(--color-accent);
+	}
+
+	.masthead-tagline {
+		margin: var(--space-3xs) 0 0;
+		font-size: var(--text-sm);
+		color: var(--color-ink-2);
+	}
+
+	.masthead-nav {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		padding-block: var(--space-xs);
+		border-top: 2px solid var(--color-rule-strong);
+		border-bottom: 1px solid var(--color-rule-strong);
+	}
+
+	.masthead-links {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: var(--space-md);
+		flex-wrap: wrap;
+	}
+
+	.masthead-link {
+		font-family: var(--font-body);
+		font-size: var(--text-sm);
+		font-weight: 500;
+		color: var(--color-ink-2);
+		text-decoration: none;
+		white-space: nowrap;
+		padding-block: var(--space-3xs);
+		border-bottom: 2px solid transparent;
+		transition: color var(--dur-short) var(--ease-out), border-color var(--dur-short) var(--ease-out);
+	}
+
+	.masthead-link:hover,
+	.masthead-link.is-current {
+		color: var(--color-ink);
+		border-bottom-color: var(--color-accent);
+	}
+
+	.masthead-actions {
+		display: flex;
+		align-items: center;
+		justify-content: flex-end;
+		gap: var(--space-2xs);
+		flex-shrink: 0;
+	}
+
+	.masthead-search-btn,
+	.masthead-theme-btn {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-2xs);
+		font-family: var(--font-outlier);
+		font-size: var(--text-xs);
+		color: var(--color-ink);
+		background-color: var(--color-paper-2);
+		border: 1px solid var(--color-rule);
+		border-radius: var(--radius-sm);
+		padding: 0.35rem 0.65rem;
+		cursor: pointer;
+		white-space: nowrap;
+		transition: border-color var(--dur-short) var(--ease-out), color var(--dur-short) var(--ease-out);
+	}
+
+	.masthead-theme-btn {
+		background-color: transparent;
+	}
+
+	.masthead-search-btn:hover,
+	.masthead-theme-btn:hover {
+		border-color: var(--color-ink);
+	}
+
+	.masthead-kbd {
+		display: none;
+		font-family: var(--font-outlier);
+		font-size: 0.7rem;
+		padding: 0.05rem 0.3rem;
+		border: 1px solid var(--color-rule);
+		border-radius: var(--radius-sm);
+		color: var(--color-muted);
+	}
+
+	.icon-sun,
+	.theme-label-dark {
+		display: none;
+	}
+
+	:global(.dark) .icon-sun,
+	:global(.dark) .theme-label-dark {
+		display: inline;
+	}
+
+	:global(.dark) .icon-moon,
+	:global(.dark) .theme-label-light {
+		display: none;
+	}
+
+	.site-main {
+		flex: 1;
+		width: 100%;
+		padding-top: var(--space-lg);
+		padding-bottom: var(--space-2xl);
+	}
+
+	.colophon-wrap {
+		margin-top: auto;
+	}
+
+	.colophon {
+		border-top: 2px solid var(--color-rule-strong);
+		padding-block: var(--space-lg) var(--space-xl);
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: var(--space-md);
+		color: var(--color-ink-2);
+		font-size: var(--text-sm);
+	}
+
+	.colophon-brand {
+		font-family: var(--font-display);
+		font-size: var(--text-lg);
+		font-weight: 700;
+		color: var(--color-ink);
+		margin-bottom: var(--space-3xs);
+	}
+
+	.colophon-desc {
+		margin: 0;
+		line-height: 1.6;
+	}
+
+	.colophon-desc a {
+		color: var(--color-ink);
+		text-decoration: underline;
+		text-decoration-color: var(--color-rule-strong);
+		text-underline-offset: 3px;
+	}
+
+	.colophon-desc a:hover {
+		color: var(--color-accent);
+		text-decoration-color: var(--color-accent);
+	}
+
+	.colophon-links {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-sm) var(--space-md);
+		align-items: center;
+		font-family: var(--font-outlier);
+		font-size: var(--text-xs);
+		text-transform: uppercase;
+		letter-spacing: 0.06em;
+	}
+
+	.colophon-links a {
+		color: var(--color-ink);
+		text-decoration: none;
+		white-space: nowrap;
+		border-bottom: 1px solid var(--color-rule);
+		padding-bottom: 2px;
+		transition: color var(--dur-short) var(--ease-out), border-color var(--dur-short) var(--ease-out);
+	}
+
+	.colophon-links a:hover {
+		color: var(--color-accent);
+		border-bottom-color: var(--color-accent);
+	}
+
+	@media (pointer: coarse) {
+		.masthead-search-btn,
+		.masthead-theme-btn {
+			min-height: 2.5rem;
+		}
+	}
+
+	@media (min-width: 40rem) {
+		.masthead {
+			padding-top: var(--space-md);
+		}
+
+		.masthead-meta-short {
+			display: none;
+		}
+
+		.masthead-meta-full {
+			display: inline;
+		}
+
+		.masthead-brand-row {
+			padding-block: var(--space-md) var(--space-sm);
+		}
+
+		.masthead-links {
+			gap: var(--space-lg);
+		}
+
+		.masthead-kbd {
+			display: inline-block;
+		}
+
+		.colophon {
+			grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+			align-items: start;
+		}
+
+		.colophon-links {
+			justify-content: flex-end;
+		}
+	}
+</style>

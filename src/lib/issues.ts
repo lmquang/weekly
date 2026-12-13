@@ -107,3 +107,31 @@ export function getIssueImage(issue: IssueEntry) {
 	const imageMatch = issue.body?.match(/!\[[^\]]*\]\(([^)]+)\)/);
 	return imageMatch?.[1];
 }
+
+export function getReadingTime(body: string) {
+	const text = body
+		.replace(/```[\s\S]*?```/g, '')
+		.replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+		.replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+		.replace(/[#>*_`~\-]/g, ' ')
+		.replace(/\s+/g, ' ')
+		.trim();
+
+	const wordCount = text.split(/\s+/).filter(Boolean).length;
+	return Math.max(1, Math.ceil(wordCount / 220));
+}
+
+export function getIssueCoverCaption(issue: IssueEntry) {
+	const lines = (issue.body ?? '').split('\n');
+	const coverIdx = lines.findIndex((line) => /^##\s+Ảnh bìa/i.test(line.trim()));
+	if (coverIdx < 0) return '';
+
+	for (let i = coverIdx + 1; i < Math.min(lines.length, coverIdx + 12); i++) {
+		const trimmed = lines[i].trim();
+		if (!trimmed || trimmed.startsWith('![')) continue;
+		if (trimmed.startsWith('#')) break;
+		return cleanMarkdown(trimmed).replace(/\s*\((?:Nguồn|via)\)\s*$/i, '').trim();
+	}
+
+	return '';
+}

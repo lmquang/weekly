@@ -1,451 +1,1089 @@
 ---
 import { getCollection, render } from 'astro:content';
 import Layout from '../../layouts/Layout.astro';
-import { getIssueImage, getIssueNumber, getIssueSummary, getIssueTitle } from '../../lib/issues';
+import {
+	getIssueImage,
+	getIssueNumber,
+	getIssueSummary,
+	getIssueTitle,
+	getReadingTime,
+} from '../../lib/issues';
 
 export async function getStaticPaths() {
-  const issues = await getCollection('issues');
-  return issues.map(issue => ({
-    params: { slug: issue.id },
-    props: { issue },
-  }));
+	const issues = await getCollection('issues');
+	return issues.map((issue) => ({
+		params: { slug: issue.id },
+		props: { issue },
+	}));
 }
 
-const getReadingTime = (body: string) => {
-  const text = body
-    .replace(/```[\s\S]*?```/g, '')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/[#>*_`~\-]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-  const wordCount = text.split(/\s+/).filter(Boolean).length;
-  return Math.max(1, Math.ceil(wordCount / 220));
-};
+const getHeadingSlug = (value: string) =>
+	value
+		.toLowerCase()
+		.normalize('NFD')
+		.replace(/[\u0300-\u036f]/g, '')
+		.replace(/đ/g, 'd')
+		.replace(/[^\p{L}\p{N}]+/gu, '-')
+		.replace(/^-+|-+$/g, '') || 'section';
 
 const { issue } = Astro.props;
-const { Content } = await render(issue);
+const { Content, headings } = await render(issue);
 const issueNumber = getIssueNumber(issue);
 const displayTitle = getIssueTitle(issue);
 const description = getIssueSummary(issue);
 const image = getIssueImage(issue);
 const readingTime = getReadingTime(issue.body ?? '');
 const canonicalUrl = new URL(Astro.url.pathname, Astro.site).toString();
-const issueDate = issue.data.date instanceof Date ? issue.data.date : issue.data.date ? new Date(issue.data.date) : undefined;
+const issueDate =
+	issue.data.date instanceof Date
+		? issue.data.date
+		: issue.data.date
+			? new Date(issue.data.date)
+			: undefined;
 const issueDateIso = issueDate?.toISOString().slice(0, 10);
+
+// Build SSR Table of Contents matching client heading slug logic
+const usedTocSlugs = new Set<string>();
+const tocItems = headings
+	.filter((h) => h.depth === 2 && h.text.trim().length > 0)
+	.map((h) => {
+		const baseId = getHeadingSlug(h.text.trim());
+		let id = baseId;
+		let suffix = 2;
+		while (usedTocSlugs.has(id)) {
+			id = `${baseId}-${suffix}`;
+			suffix += 1;
+		}
+		usedTocSlugs.add(id);
+		return { id, text: h.text.trim() };
+	});
+
 const jsonLd = {
-  '@context': 'https://schema.org',
-  '@type': 'BlogPosting',
-  headline: displayTitle,
-  description,
-  url: canonicalUrl,
-  mainEntityOfPage: canonicalUrl,
-  inLanguage: 'vi-VN',
-  ...(issueDateIso ? { datePublished: issueDateIso, dateModified: issueDateIso } : {}),
-  isPartOf: {
-    '@type': 'Blog',
-    name: 'Tech Memo',
-    url: new URL('/', Astro.site).toString(),
-  },
-  author: {
-    '@type': 'Person',
-    name: 'Ruan Yifeng',
-    url: 'https://github.com/ruanyf',
-  },
-  translator: {
-    '@type': 'Person',
-    name: 'Quang',
-    url: 'https://github.com/lmquang',
-  },
-  publisher: {
-    '@type': 'Organization',
-    name: 'Tech Memo',
-    url: new URL('/', Astro.site).toString(),
-  },
-  ...(image ? { image: new URL(image, Astro.site).toString() } : {}),
+	'@context': 'https://schema.org',
+	'@type': 'BlogPosting',
+	headline: displayTitle,
+	description,
+	url: canonicalUrl,
+	mainEntityOfPage: canonicalUrl,
+	inLanguage: 'vi-VN',
+	...(issueDateIso ? { datePublished: issueDateIso, dateModified: issueDateIso } : {}),
+	isPartOf: {
+		'@type': 'Blog',
+		name: 'Tech Memo',
+		url: new URL('/', Astro.site).toString(),
+	},
+	author: {
+		'@type': 'Person',
+		name: 'Ruan Yifeng',
+		url: 'https://github.com/ruanyf',
+	},
+	translator: {
+		'@type': 'Person',
+		name: 'Quang',
+		url: 'https://github.com/lmquang',
+	},
+	publisher: {
+		'@type': 'Organization',
+		name: 'Tech Memo',
+		url: new URL('/', Astro.site).toString(),
+	},
+	...(image ? { image: new URL(image, Astro.site).toString() } : {}),
 };
 
-// Get all issues to find next/previous
 const allIssues = await getCollection('issues');
 const sortedIssues = allIssues.sort((a, b) => {
-    const numA = parseInt(getIssueNumber(a) || '0');
-    const numB = parseInt(getIssueNumber(b) || '0');
-    return numA - numB; // Sort ascending for easier indexing
+	const numA = parseInt(getIssueNumber(a) || '0', 10);
+	const numB = parseInt(getIssueNumber(b) || '0', 10);
+	return numA - numB;
 });
 
-const currentIndex = sortedIssues.findIndex(i => i.id === issue.id);
+const currentIndex = sortedIssues.findIndex((i) => i.id === issue.id);
 const prevIssue = currentIndex > 0 ? sortedIssues[currentIndex - 1] : null;
 const nextIssue = currentIndex < sortedIssues.length - 1 ? sortedIssues[currentIndex + 1] : null;
 const currentTags = issue.data.tags ?? [];
 const relatedIssues = sortedIssues
-  .filter((candidate) => candidate.id !== issue.id)
-  .map((candidate) => ({
-    issue: candidate,
-    score: (candidate.data.tags ?? []).filter((tag) => currentTags.includes(tag)).length,
-  }))
-  .filter((candidate) => candidate.score > 0)
-  .sort((a, b) => b.score - a.score || Number(getIssueNumber(b.issue)) - Number(getIssueNumber(a.issue)))
-  .slice(0, 3)
-  .map((candidate) => candidate.issue);
+	.filter((candidate) => candidate.id !== issue.id)
+	.map((candidate) => ({
+		issue: candidate,
+		score: (candidate.data.tags ?? []).filter((tag) => currentTags.includes(tag)).length,
+	}))
+	.filter((candidate) => candidate.score > 0)
+	.sort((a, b) => b.score - a.score || Number(getIssueNumber(b.issue)) - Number(getIssueNumber(a.issue)))
+	.slice(0, 3)
+	.map((candidate) => candidate.issue);
 ---
 
-<Layout title={`Issue #${issueNumber} - ${displayTitle}`} description={description} canonical={canonicalUrl} image={image} type="article" jsonLd={jsonLd}>
-  <div id="reading-progress" class="fixed left-0 top-0 z-[130] h-1 w-0 bg-black transition-[width] duration-150 dark:bg-white" aria-hidden="true"></div>
-  <article class="max-w-3xl mx-auto text-black dark:text-white">
-    <header class="mb-10 border-b border-black/5 dark:border-white/5 pb-8">
-      <a id="back-to-list-link" href="/" class="mb-8 inline-flex items-center gap-2 rounded-full border border-black/10 bg-black/[0.02] px-4 py-2 text-[11px] font-bold uppercase tracking-widest text-gray-500 transition-all hover:border-black/20 hover:bg-black/[0.04] hover:text-black dark:border-white/10 dark:bg-white/[0.03] dark:hover:border-white/20 dark:hover:bg-white/[0.06] dark:hover:text-white">
-        <span aria-hidden="true">←</span>
-        <span>Back to timeline</span>
-      </a>
-      <div class="flex flex-wrap items-center gap-x-3 gap-y-2 mb-6">
-        <span class="px-3 py-1 bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-full text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">
-          Issue
-        </span>
-        <span class="text-gray-400 dark:text-gray-600">•</span>
-        <span class="text-[10px] font-bold uppercase tracking-wider text-gray-400 dark:text-gray-500">
-          #{issueNumber}
-        </span>
-        <span class="text-gray-400 dark:text-gray-600">•</span>
-        <span class="text-[10px] font-bold uppercase tracking-wider text-gray-400 dark:text-gray-500">
-          Đọc {readingTime} phút
-        </span>
-        <span id="view-count-wrap" class="hidden items-center gap-3" data-slug={issue.id}>
-          <span class="text-gray-400 dark:text-gray-600">•</span>
-          <span id="view-count" class="text-[10px] font-bold uppercase tracking-wider text-gray-400 dark:text-gray-500"></span>
-        </span>
-      </div>
-      <h1 class="text-3xl sm:text-4xl md:text-6xl font-medium tracking-tight leading-tight mb-0 text-black dark:text-white">
-        {displayTitle}
-      </h1>
-      <p class="mt-6 text-base sm:text-lg md:text-xl leading-relaxed text-gray-600 dark:text-gray-400">
-        {description}
-      </p>
-    </header>
+<Layout
+	title={`Issue #${issueNumber} - ${displayTitle}`}
+	description={description}
+	canonical={canonicalUrl}
+	image={image}
+	type="article"
+	jsonLd={jsonLd}
+>
+	<div id="reading-progress" class="reading-progress" aria-hidden="true"></div>
 
-    <div class="prose-content">
-      <Content />
-    </div>
+	<div id="sticky-reader-bar" class="sticky-reader-bar" aria-hidden="true">
+		<div class="site-shell sticky-reader-inner">
+			<a id="sticky-back-link" href="/" class="sticky-back-link" tabindex="-1">
+				<span aria-hidden="true">←</span>
+				<span>Mục lục</span>
+			</a>
+			<div class="sticky-reader-meta">
+				<span class="sticky-issue-num">Issue #{issueNumber}</span>
+				<span class="sticky-sep" aria-hidden="true">·</span>
+				<span class="sticky-issue-title">{displayTitle}</span>
+				<span class="sticky-reading-time">Đọc {readingTime} phút</span>
+			</div>
+			<button id="sticky-top-btn" type="button" class="sticky-top-btn" aria-label="Lên đầu trang" tabindex="-1">↑</button>
+		</div>
+	</div>
 
-    <script>
-      const proseContent = document.querySelector<HTMLElement>('.prose-content');
-      const readingProgress = document.getElementById('reading-progress');
-      const backToListLink = document.getElementById('back-to-list-link');
+	<div class={`reader-layout ${tocItems.length > 0 ? 'has-toc' : ''}`}>
+		{tocItems.length > 0 && (
+			<aside class="toc-desktop" aria-label="Mục lục bài viết">
+				<p class="toc-label">Mục lục · #{issueNumber}</p>
+				<nav>
+					<ul class="toc-list">
+						{tocItems.map((item, idx) => (
+							<li>
+								<a href={`#${item.id}`} class={`toc-link ${idx === 0 ? 'is-active' : ''}`} data-toc-id={item.id}>
+									{item.text}
+								</a>
+							</li>
+						))}
+					</ul>
+				</nav>
+			</aside>
+		)}
 
-      const updateReadingProgress = () => {
-        if (!proseContent || !readingProgress) return;
+		<article class="reader-article">
+			<header class="article-header">
+				<a id="back-to-list-link" href="/" class="back-link">
+					<span aria-hidden="true">←</span>
+					<span>Quay lại mục lục</span>
+				</a>
 
-        const start = proseContent.offsetTop;
-        const end = start + proseContent.scrollHeight - window.innerHeight;
-        const progress = end <= start ? 1 : Math.min(Math.max((window.scrollY - start) / (end - start), 0), 1);
-        readingProgress.style.width = `${progress * 100}%`;
-      };
+				<div class="kicker">
+					<span>Issue #{issueNumber}</span>
+					{issueDateIso && <span class="kicker-meta">· {issueDateIso}</span>}
+					<span class="kicker-meta">· Đọc {readingTime} phút</span>
+					<span id="view-count-wrap" class="kicker-meta hidden" data-slug={issue.id}>
+						· <span id="view-count"></span>
+					</span>
+				</div>
 
-      if (backToListLink && document.referrer) {
-        const referrer = new URL(document.referrer);
-        const isIssueList = referrer.origin === window.location.origin && ['/', '/issues/'].includes(referrer.pathname);
-        if (isIssueList) backToListLink.setAttribute('href', referrer.pathname);
-      }
+				<h1 class="article-title">{displayTitle}</h1>
+				<p class="article-dek">{description}</p>
 
-      const getHeadingSlug = (value: string) => value
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/đ/g, 'd')
-        .replace(/[^\p{L}\p{N}]+/gu, '-')
-        .replace(/^-+|-+$/g, '') || 'section';
+				{currentTags.length > 0 && (
+					<div class="article-tags" aria-label="Chủ đề">
+						{currentTags.slice(0, 6).map((tag) => (
+							<span class="tag-chip">{tag}</span>
+						))}
+					</div>
+				)}
+			</header>
 
-      const usedHeadingIds = new Set<string>();
-      document.querySelectorAll<HTMLHeadingElement>('.prose-content h2, .prose-content h3').forEach((heading) => {
-        const text = heading.textContent?.trim();
-        if (!text) return;
+			{tocItems.length > 0 && (
+				<details class="toc-mobile">
+					<summary class="toc-mobile-summary">
+						<span>Mục lục ({tocItems.length} mục)</span>
+						<span class="toc-mobile-chevron" aria-hidden="true">▾</span>
+					</summary>
+					<ul class="toc-mobile-list">
+						{tocItems.map((item) => (
+							<li>
+								<a href={`#${item.id}`} class="toc-mobile-link">{item.text}</a>
+							</li>
+						))}
+					</ul>
+				</details>
+			)}
 
-        const baseId = getHeadingSlug(text);
-        let id = baseId;
-        let suffix = 2;
-        while (usedHeadingIds.has(id)) {
-          id = `${baseId}-${suffix}`;
-          suffix += 1;
-        }
+			<div class="prose-content">
+				<Content />
+			</div>
 
-        heading.id = id;
-        usedHeadingIds.add(id);
+			<footer class="article-footer">
+				{relatedIssues.length > 0 && (
+					<section class="related-section" aria-label="Các số liên quan">
+						<p class="footer-section-label">Các số liên quan</p>
+						<div class="related-grid">
+							{relatedIssues.map((relatedIssue) => (
+								<a href={`/issues/${relatedIssue.id}`} class="related-card">
+									<span class="related-num">Issue #{getIssueNumber(relatedIssue)}</span>
+									<span class="related-title">{getIssueTitle(relatedIssue)}</span>
+								</a>
+							))}
+						</div>
+					</section>
+				)}
 
-        const copyLink = document.createElement('a');
-        copyLink.href = `#${id}`;
-        copyLink.className = 'heading-copy-link';
-        copyLink.setAttribute('aria-label', `Copy link to ${text}`);
-        copyLink.textContent = '#';
-        copyLink.addEventListener('click', async (event) => {
-          const url = `${window.location.origin}${window.location.pathname}#${id}`;
+				<nav class="pager-grid" aria-label="Điều hướng số trước và sau">
+					{prevIssue ? (
+						<a href={`/issues/${prevIssue.id}`} class="pager-card">
+							<span class="pager-label">← Số trước · #{getIssueNumber(prevIssue)}</span>
+							<span class="pager-title">{getIssueTitle(prevIssue)}</span>
+						</a>
+					) : (
+						<div class="pager-spacer" aria-hidden="true" />
+					)}
 
-          if (!navigator.clipboard) return;
+					{nextIssue ? (
+						<a href={`/issues/${nextIssue.id}`} class="pager-card pager-next">
+							<span class="pager-label">Số tiếp theo · #{getIssueNumber(nextIssue)} →</span>
+							<span class="pager-title">{getIssueTitle(nextIssue)}</span>
+						</a>
+					) : (
+						<div class="pager-spacer" aria-hidden="true" />
+					)}
+				</nav>
+			</footer>
+		</article>
+	</div>
 
-          event.preventDefault();
-          await navigator.clipboard.writeText(url);
-          copyLink.textContent = 'Copied';
-          setTimeout(() => {
-            copyLink.textContent = '#';
-          }, 1200);
-        });
+	<script>
+		const proseContent = document.querySelector<HTMLElement>('.prose-content');
+		const articleHeader = document.querySelector<HTMLElement>('.article-header');
+		const readingProgress = document.getElementById('reading-progress');
+		const stickyBar = document.getElementById('sticky-reader-bar');
+		const stickyBackLink = document.getElementById('sticky-back-link');
+		const stickyTopBtn = document.getElementById('sticky-top-btn');
+		const backToListLink = document.getElementById('back-to-list-link');
 
-        heading.append(copyLink);
-      });
+		const updateReadingProgress = () => {
+			if (!proseContent || !readingProgress) return;
+			const start = proseContent.offsetTop;
+			const end = start + proseContent.scrollHeight - window.innerHeight;
+			const progress = end <= start ? 1 : Math.min(Math.max((window.scrollY - start) / (end - start), 0), 1);
+			readingProgress.style.transform = `scaleX(${progress})`;
 
-      document.querySelectorAll<HTMLImageElement>('.prose-content img.lazy-image').forEach((image) => {
-        if (image.complete) {
-          image.classList.add('is-loaded');
-          return;
-        }
+			if (stickyBar && articleHeader) {
+				const showThreshold = articleHeader.offsetTop + articleHeader.offsetHeight;
+				const isVisible = window.scrollY > showThreshold;
+				stickyBar.classList.toggle('is-visible', isVisible);
+				stickyBar.setAttribute('aria-hidden', String(!isVisible));
+				const tabIdx = isVisible ? '0' : '-1';
+				stickyBackLink?.setAttribute('tabindex', tabIdx);
+				stickyTopBtn?.setAttribute('tabindex', tabIdx);
+			}
+		};
 
-        image.addEventListener('load', () => image.classList.add('is-loaded'), { once: true });
-        image.addEventListener('error', () => image.classList.add('is-loaded'), { once: true });
-      });
+		stickyTopBtn?.addEventListener('click', () => {
+			window.scrollTo({ top: 0, behavior: 'smooth' });
+		});
 
-      document.querySelectorAll<HTMLHeadingElement>('.prose-content h2').forEach((heading) => {
-        if (heading.textContent?.trim() !== 'Trích dẫn') return;
+		if (document.referrer) {
+			try {
+				const referrer = new URL(document.referrer);
+				const isIssueList = referrer.origin === window.location.origin && ['/', '/issues/'].includes(referrer.pathname);
+				if (isIssueList) {
+					backToListLink?.setAttribute('href', referrer.pathname);
+					stickyBackLink?.setAttribute('href', referrer.pathname);
+				}
+			} catch {
+				// Ignore malformed referrer.
+			}
+		}
 
-        let node = heading.nextElementSibling;
-        while (node && node.tagName !== 'H2') {
-          const isEmptyMarker = ['OL', 'UL'].includes(node.tagName) && node.textContent?.trim() === '';
-          const isParagraphMarker = node.tagName === 'P' && /^\d+[、.]$/.test(node.textContent?.trim() ?? '');
+		const getHeadingSlug = (value: string) =>
+			value
+				.toLowerCase()
+				.normalize('NFD')
+				.replace(/[\u0300-\u036f]/g, '')
+				.replace(/đ/g, 'd')
+				.replace(/[^\p{L}\p{N}]+/gu, '-')
+				.replace(/^-+|-+$/g, '') || 'section';
 
-          if (!(isEmptyMarker || isParagraphMarker)) {
-            node = node.nextElementSibling;
-            continue;
-          }
+		const usedHeadingIds = new Set<string>();
+		const h2Elements: HTMLHeadingElement[] = [];
 
-          const quoteParagraphs: Element[] = [];
-          let source = node.nextElementSibling;
-          while (source && source.tagName === 'P' && !/^[—-]/.test(source.textContent?.trim() ?? '')) {
-            quoteParagraphs.push(source);
-            source = source.nextElementSibling;
-          }
+		document.querySelectorAll<HTMLHeadingElement>('.prose-content h2, .prose-content h3').forEach((heading) => {
+			const text = heading.textContent?.trim();
+			if (!text) return;
 
-          const isSourceParagraph = source?.tagName === 'P' && /^[—-]/.test(source.textContent?.trim() ?? '');
-          if (quoteParagraphs.length === 0 || !isSourceParagraph) {
-            node = node.nextElementSibling;
-            continue;
-          }
+			const baseId = getHeadingSlug(text);
+			let id = baseId;
+			let suffix = 2;
+			while (usedHeadingIds.has(id)) {
+				id = `${baseId}-${suffix}`;
+				suffix += 1;
+			}
 
-          const card = document.createElement('blockquote');
-          card.className = 'citation-card';
-          quoteParagraphs.forEach((quote) => quote.classList.add('citation-text'));
-          source.classList.add('citation-source');
-          source.innerHTML = source.innerHTML.replace(/^\s*(--|—)\s*/, '');
+			heading.id = id;
+			usedHeadingIds.add(id);
+			if (heading.tagName === 'H2') h2Elements.push(heading);
 
-          card.append(...quoteParagraphs, source);
-          node.replaceWith(card);
-          node = card.nextElementSibling;
-        }
-      });
+			const copyLink = document.createElement('a');
+			copyLink.href = `#${id}`;
+			copyLink.className = 'heading-copy-link';
+			copyLink.setAttribute('aria-label', `Sao chép liên kết tới ${text}`);
+			copyLink.textContent = '#';
+			copyLink.addEventListener('click', async (event) => {
+				const url = `${window.location.origin}${window.location.pathname}#${id}`;
+				if (!navigator.clipboard) return;
+				event.preventDefault();
+				await navigator.clipboard.writeText(url);
+				copyLink.textContent = 'Đã chép';
+				setTimeout(() => {
+					copyLink.textContent = '#';
+				}, 1200);
+			});
 
-      updateReadingProgress();
-      window.addEventListener('scroll', updateReadingProgress, { passive: true });
-      window.addEventListener('resize', updateReadingProgress);
+			heading.append(copyLink);
+		});
 
-      const viewCountWrap = document.getElementById('view-count-wrap');
-      const viewCountEl = document.getElementById('view-count');
-      const postSlug = viewCountWrap?.dataset.slug;
+		// TOC scroll-spy for desktop rail
+		const tocLinks = Array.from(document.querySelectorAll<HTMLAnchorElement>('.toc-link[data-toc-id]'));
+		if (tocLinks.length > 0 && h2Elements.length > 0 && 'IntersectionObserver' in window) {
+			const setActiveToc = (activeId: string) => {
+				tocLinks.forEach((link) => {
+					link.classList.toggle('is-active', link.dataset.tocId === activeId);
+				});
+			};
 
-      if (viewCountWrap && viewCountEl && postSlug) {
-        const storageKey = `weekly:viewed:${postSlug}`;
-        const viewTtlMs = 24 * 60 * 60 * 1000;
-        let alreadyViewed = false;
+			const observer = new IntersectionObserver(
+				(entries) => {
+					const visible = entries
+						.filter((entry) => entry.isIntersecting)
+						.sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+					if (visible[0]?.target?.id) {
+						setActiveToc(visible[0].target.id);
+					}
+				},
+				{ rootMargin: '-10% 0px -70% 0px', threshold: 0 }
+			);
 
-        try {
-          const lastViewed = Number(localStorage.getItem(storageKey));
-          alreadyViewed = Number.isFinite(lastViewed) && Date.now() - lastViewed < viewTtlMs;
-        } catch {
-          // Ignore storage errors in restricted browsing modes.
-        }
+			h2Elements.forEach((h2) => observer.observe(h2));
+		}
 
-        const method = alreadyViewed ? 'GET' : 'POST';
-        fetch(`/api/views/${encodeURIComponent(postSlug)}`, { method })
-          .then((res) => (res.ok ? res.json() : null))
-          .then((data: { views?: number } | null) => {
-            if (!data || typeof data.views !== 'number') return;
+		// Close mobile TOC after tapping a link
+		const mobileToc = document.querySelector<HTMLDetailsElement>('.toc-mobile');
+		mobileToc?.querySelectorAll('a').forEach((link) => {
+			link.addEventListener('click', () => {
+				mobileToc.open = false;
+			});
+		});
 
-            if (!alreadyViewed) {
-              try {
-                localStorage.setItem(storageKey, String(Date.now()));
-              } catch {
-                // Ignore storage errors.
-              }
-            }
+		// Lazy image load state
+		document.querySelectorAll<HTMLImageElement>('.prose-content img.lazy-image').forEach((img) => {
+			if (img.complete) {
+				img.classList.add('is-loaded');
+				return;
+			}
+			img.addEventListener('load', () => img.classList.add('is-loaded'), { once: true });
+			img.addEventListener('error', () => img.classList.add('is-loaded'), { once: true });
+		});
 
-            viewCountEl.textContent = `${new Intl.NumberFormat('vi-VN').format(data.views)} ${data.views === 1 ? 'view' : 'views'}`;
-            viewCountWrap.classList.remove('hidden');
-            viewCountWrap.classList.add('inline-flex');
-          })
-          .catch(() => {
-            // Keep hidden when API is unavailable (e.g. local Astro dev server).
-          });
-      }
-    </script>
+		// Citation cards inside "Trích dẫn" section
+		document.querySelectorAll<HTMLHeadingElement>('.prose-content h2').forEach((heading) => {
+			const rawHeading = heading.childNodes[0]?.textContent?.trim() ?? heading.textContent?.trim();
+			if (rawHeading !== 'Trích dẫn') return;
 
-    <footer class="mt-20 sm:mt-24 pt-8 sm:pt-12 border-t border-black/5 dark:border-white/5">
-      {relatedIssues.length > 0 && (
-        <section class="mb-10 sm:mb-12">
-          <p class="mb-4 text-[10px] font-bold uppercase tracking-[0.2em] text-gray-500">Related issues</p>
-          <div class="grid gap-4 sm:grid-cols-3">
-            {relatedIssues.map((relatedIssue) => (
-              <a href={`/issues/${relatedIssue.id}`} class="group rounded-2xl border border-black/5 bg-black/[0.02] p-4 transition-all hover:-translate-y-0.5 hover:border-black/15 hover:bg-black/[0.04] dark:border-white/10 dark:bg-white/[0.03] dark:hover:border-white/20 dark:hover:bg-white/[0.05]">
-                <span class="mb-3 block text-[10px] font-bold uppercase tracking-widest text-gray-500 group-hover:text-black dark:group-hover:text-white transition-colors">
-                  #{getIssueNumber(relatedIssue)}
-                </span>
-                <span class="line-clamp-3 text-sm font-medium leading-snug text-gray-700 transition-colors group-hover:text-black dark:text-gray-300 dark:group-hover:text-white">
-                  {getIssueTitle(relatedIssue)}
-                </span>
-              </a>
-            ))}
-          </div>
-        </section>
-      )}
+			let node = heading.nextElementSibling;
+			while (node && node.tagName !== 'H2') {
+				const isEmptyMarker = ['OL', 'UL'].includes(node.tagName) && node.textContent?.trim() === '';
+				const isParagraphMarker = node.tagName === 'P' && /^\d+[、.]$/.test(node.textContent?.trim() ?? '');
 
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6">
-        {prevIssue ? (
-          <a href={`/issues/${prevIssue.id}`} class="group rounded-2xl border border-black/5 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] p-5 sm:p-6 transition-all hover:-translate-y-0.5 hover:border-black/15 dark:hover:border-white/20 hover:bg-black/[0.04] dark:hover:bg-white/[0.05]">
-            <span class="mb-4 flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-gray-500 group-hover:text-black dark:group-hover:text-white transition-colors">
-              <span>← Previous</span>
-              <span aria-hidden="true" class="text-gray-400 dark:text-gray-600">•</span>
-              <span>#{getIssueNumber(prevIssue)}</span>
-            </span>
-            <span class="block text-base sm:text-lg font-medium leading-snug text-gray-700 dark:text-gray-300 group-hover:text-black dark:group-hover:text-white transition-colors">
-              {getIssueTitle(prevIssue)}
-            </span>
-          </a>
-        ) : <div class="hidden sm:block" />}
+				if (!(isEmptyMarker || isParagraphMarker)) {
+					node = node.nextElementSibling;
+					continue;
+				}
 
-        {nextIssue ? (
-          <a href={`/issues/${nextIssue.id}`} class="group rounded-2xl border border-black/5 dark:border-white/10 bg-black/[0.02] dark:bg-white/[0.03] p-5 sm:p-6 transition-all hover:-translate-y-0.5 hover:border-black/15 dark:hover:border-white/20 hover:bg-black/[0.04] dark:hover:bg-white/[0.05] sm:text-right">
-            <span class="mb-4 flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-gray-500 group-hover:text-black dark:group-hover:text-white transition-colors sm:justify-end">
-              <span>Next</span>
-              <span aria-hidden="true" class="text-gray-400 dark:text-gray-600">•</span>
-              <span>#{getIssueNumber(nextIssue)}</span>
-              <span aria-hidden="true">→</span>
-            </span>
-            <span class="block text-base sm:text-lg font-medium leading-snug text-gray-700 dark:text-gray-300 group-hover:text-black dark:group-hover:text-white transition-colors">
-              {getIssueTitle(nextIssue)}
-            </span>
-          </a>
-        ) : <div class="hidden sm:block" />}
-      </div>
-    </footer>
-  </article>
+				const quoteParagraphs: Element[] = [];
+				let source = node.nextElementSibling;
+				while (source && source.tagName === 'P' && !/^[—-]/.test(source.textContent?.trim() ?? '')) {
+					quoteParagraphs.push(source);
+					source = source.nextElementSibling;
+				}
+
+				const isSourceParagraph = source?.tagName === 'P' && /^[—-]/.test(source.textContent?.trim() ?? '');
+				if (quoteParagraphs.length === 0 || !isSourceParagraph) {
+					node = node.nextElementSibling;
+					continue;
+				}
+
+				const card = document.createElement('blockquote');
+				card.className = 'citation-card';
+				quoteParagraphs.forEach((quote) => quote.classList.add('citation-text'));
+				source.classList.add('citation-source');
+				source.innerHTML = source.innerHTML.replace(/^\s*(--|—)\s*/, '');
+
+				card.append(...quoteParagraphs, source);
+				node.replaceWith(card);
+				node = card.nextElementSibling;
+			}
+		});
+
+		updateReadingProgress();
+		window.addEventListener('scroll', updateReadingProgress, { passive: true });
+		window.addEventListener('resize', updateReadingProgress);
+
+		// View counter
+		const viewCountWrap = document.getElementById('view-count-wrap');
+		const viewCountEl = document.getElementById('view-count');
+		const postSlug = viewCountWrap?.dataset.slug;
+
+		if (viewCountWrap && viewCountEl && postSlug) {
+			const storageKey = `weekly:viewed:${postSlug}`;
+			const viewTtlMs = 24 * 60 * 60 * 1000;
+			let alreadyViewed = false;
+
+			try {
+				const lastViewed = Number(localStorage.getItem(storageKey));
+				alreadyViewed = Number.isFinite(lastViewed) && Date.now() - lastViewed < viewTtlMs;
+			} catch {
+				// Ignore storage errors.
+			}
+
+			const method = alreadyViewed ? 'GET' : 'POST';
+			fetch(`/api/views/${encodeURIComponent(postSlug)}`, { method })
+				.then((res) => (res.ok ? res.json() : null))
+				.then((data: { views?: number } | null) => {
+					if (!data || typeof data.views !== 'number') return;
+
+					if (!alreadyViewed) {
+						try {
+							localStorage.setItem(storageKey, String(Date.now()));
+						} catch {
+							// Ignore storage errors.
+						}
+					}
+
+					viewCountEl.textContent = `${new Intl.NumberFormat('vi-VN').format(data.views)} lượt xem`;
+					viewCountWrap.classList.remove('hidden');
+				})
+				.catch(() => {
+					// Keep hidden when API is unavailable locally.
+				});
+		}
+	</script>
 </Layout>
 
 <style is:global>
-  @reference "../../styles/global.css";
+	/* Hallmark · genre: editorial · macrostructure: Long Document · design-system: design.md */
+	.reading-progress {
+		position: fixed;
+		left: 0;
+		top: 0;
+		z-index: 135;
+		height: 3px;
+		width: 100%;
+		background-color: var(--color-accent);
+		transform: scaleX(0);
+		transform-origin: left center;
+		transition: transform 120ms linear;
+		will-change: transform;
+	}
 
-  /* Hide the H1 from markdown body as we show it in the header */
-  .prose-content h1:first-child,
-  .prose-content h1:first-of-type {
-    display: none !important;
-  }
+	.sticky-reader-bar {
+		position: fixed;
+		top: 0;
+		left: 0;
+		right: 0;
+		z-index: 110;
+		background-color: var(--color-paper);
+		border-bottom: 1px solid var(--color-rule);
+		padding-top: 3px;
+		transform: translateY(-100%);
+		opacity: 0;
+		pointer-events: none;
+		transition: transform var(--dur-short) var(--ease-out), opacity var(--dur-short) var(--ease-out);
+	}
 
-  /* Base prose styling using CSS but leveraging Tailwind theme values */
-  .prose-content {
-    @apply text-gray-700 dark:text-gray-400 text-lg leading-relaxed;
-  }
-  
-  .prose-content h2 {
-    @apply text-black dark:text-white text-3xl font-medium tracking-tight mt-16 mb-6 pb-4 border-b border-black/5 dark:border-white/5;
-  }
-  
-  .prose-content h3 {
-    @apply text-black dark:text-white text-2xl font-medium tracking-tight mt-12 mb-4;
-  }
-  
-  .prose-content p {
-    @apply mb-8;
-  }
-  
-  .prose-content ul, .prose-content ol {
-    @apply mb-8 pl-6 list-disc;
-  }
-  
-  .prose-content li {
-    @apply mb-3;
-  }
-  
-  .prose-content blockquote {
-    @apply my-12 py-2 px-8 border-l-2 border-black/20 dark:border-white/20 bg-black/[0.02] dark:bg-white/[0.02] italic text-gray-600 dark:text-gray-300;
-  }
+	.sticky-reader-bar.is-visible {
+		transform: translateY(0);
+		opacity: 1;
+		pointer-events: auto;
+	}
 
-  .prose-content blockquote.citation-card {
-    @apply my-8 rounded-2xl border border-black/5 dark:border-white/10 border-l-4 border-l-black/20 dark:border-l-white/30 bg-black/[0.02] dark:bg-white/[0.03] px-5 sm:px-7 py-6 not-italic shadow-sm;
-  }
+	.sticky-reader-inner {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-sm);
+		min-height: 3rem;
+		padding-block: var(--space-2xs);
+	}
 
-  .prose-content blockquote.citation-card p {
-    @apply mb-0;
-  }
+	.sticky-back-link {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-3xs);
+		font-family: var(--font-outlier);
+		font-size: var(--text-xs);
+		text-transform: uppercase;
+		letter-spacing: 0.06em;
+		color: var(--color-ink);
+		text-decoration: none;
+		border: 1px solid var(--color-rule);
+		border-radius: var(--radius-sm);
+		padding: 0.3rem 0.6rem;
+		white-space: nowrap;
+		flex-shrink: 0;
+		transition: border-color var(--dur-short) var(--ease-out), color var(--dur-short) var(--ease-out);
+	}
 
-  .prose-content blockquote.citation-card .citation-text {
-    @apply text-lg sm:text-xl leading-relaxed text-gray-700 dark:text-gray-300;
-  }
+	.sticky-back-link:hover {
+		border-color: var(--color-accent);
+		color: var(--color-accent);
+	}
 
-  .prose-content blockquote.citation-card .citation-source {
-    @apply mt-5 text-left text-sm font-semibold text-gray-500 dark:text-gray-500;
-  }
-  
-  .prose-content img {
-    @apply my-16 mx-auto block rounded-2xl border border-black/5 dark:border-white/5 shadow-xl dark:shadow-2xl;
-  }
+	.sticky-reader-meta {
+		min-width: 0;
+		flex: 1;
+		display: flex;
+		align-items: center;
+		gap: var(--space-2xs);
+		font-family: var(--font-outlier);
+		font-size: var(--text-xs);
+		overflow: hidden;
+	}
 
-  .prose-content img.lazy-image {
-    @apply w-full max-w-full bg-gray-100 dark:bg-white/5 transition-opacity duration-500;
-    aspect-ratio: auto 16 / 9;
-    opacity: 0.35;
-    background-image: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.35), transparent);
-    background-size: 200% 100%;
-    animation: image-loading 1.4s ease-in-out infinite;
-  }
+	.sticky-issue-num {
+		color: var(--color-accent);
+		font-weight: 600;
+		text-transform: uppercase;
+		letter-spacing: 0.06em;
+		white-space: nowrap;
+		flex-shrink: 0;
+	}
 
-  .prose-content img.lazy-image.is-loaded {
-    opacity: 1;
-    animation: none;
-    background-image: none;
-  }
+	.sticky-sep {
+		color: var(--color-muted);
+		flex-shrink: 0;
+	}
 
-  .dark .prose-content img.lazy-image {
-    background-image: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.08), transparent);
-  }
+	.sticky-issue-title {
+		display: none;
+		font-family: var(--font-display);
+		font-size: var(--text-sm);
+		font-weight: 600;
+		color: var(--color-ink);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		min-width: 0;
+	}
 
-  @keyframes image-loading {
-    from { background-position: 200% 0; }
-    to { background-position: -200% 0; }
-  }
-  
-  .prose-content code {
-    @apply bg-black/[0.05] dark:bg-white/5 px-1.5 py-0.5 rounded text-sm font-mono text-gray-700 dark:text-gray-300 border border-black/5 dark:border-white/10;
-  }
-  
-  .prose-content pre {
-    @apply my-12 p-6 rounded-2xl bg-gray-50 dark:bg-black border border-black/5 dark:border-white/5 overflow-x-auto text-sm;
-  }
+	.sticky-reading-time {
+		color: var(--color-muted);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
 
-  .prose-content a {
-    @apply text-black dark:text-white underline decoration-black/20 dark:decoration-white/20 underline-offset-4 hover:decoration-black dark:hover:decoration-white transition-all;
-  }
+	.sticky-top-btn {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 2rem;
+		height: 2rem;
+		flex-shrink: 0;
+		font-family: var(--font-outlier);
+		font-size: var(--text-xs);
+		color: var(--color-ink-2);
+		background-color: transparent;
+		border: 1px solid var(--color-rule);
+		border-radius: var(--radius-sm);
+		cursor: pointer;
+		transition: border-color var(--dur-short) var(--ease-out), color var(--dur-short) var(--ease-out);
+	}
 
-  .prose-content h2,
-  .prose-content h3 {
-    scroll-margin-top: 7rem;
-  }
+	.sticky-top-btn:hover {
+		border-color: var(--color-ink);
+		color: var(--color-ink);
+	}
 
-  .prose-content .heading-copy-link {
-    @apply ml-3 align-middle text-sm font-semibold text-gray-400 no-underline opacity-100 transition-colors hover:text-black dark:text-gray-600 dark:hover:text-white sm:opacity-0;
-  }
+	.reader-layout {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: var(--space-lg);
+		justify-content: center;
+	}
 
-  .prose-content h2:hover .heading-copy-link,
-  .prose-content h3:hover .heading-copy-link,
-  .prose-content .heading-copy-link:focus {
-    @apply opacity-100;
-  }
+	.toc-desktop {
+		display: none;
+	}
 
-  @media (max-width: 640px) {
-    .prose-content { @apply text-base; }
-    .prose-content h2 { @apply text-2xl; }
-  }
+	.reader-article {
+		min-width: 0;
+		width: 100%;
+		max-width: 44rem;
+		margin-inline: auto;
+	}
+
+	.article-header {
+		padding-bottom: var(--space-lg);
+		border-bottom: 1px solid var(--color-rule);
+		margin-bottom: var(--space-lg);
+	}
+
+	.back-link {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-2xs);
+		margin-bottom: var(--space-md);
+		font-family: var(--font-outlier);
+		font-size: var(--text-xs);
+		text-transform: uppercase;
+		letter-spacing: 0.06em;
+		color: var(--color-ink-2);
+		text-decoration: none;
+		border: 1px solid var(--color-rule);
+		border-radius: var(--radius-sm);
+		padding: 0.35rem 0.7rem;
+		white-space: nowrap;
+		transition: border-color var(--dur-short) var(--ease-out), color var(--dur-short) var(--ease-out);
+	}
+
+	.back-link:hover {
+		border-color: var(--color-ink);
+		color: var(--color-ink);
+	}
+
+	.article-title {
+		margin: var(--space-xs) 0 var(--space-md);
+		font-size: var(--text-display);
+		line-height: 1.1;
+		color: var(--color-ink);
+	}
+
+	.article-dek {
+		margin: 0;
+		font-size: var(--text-md);
+		line-height: 1.65;
+		color: var(--color-ink-2);
+		max-width: 60ch;
+	}
+
+	.article-tags {
+		margin-top: var(--space-md);
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-3xs);
+	}
+
+	/* Mobile collapsible TOC */
+	.toc-mobile {
+		margin-bottom: var(--space-lg);
+		border: 1px solid var(--color-rule);
+		background-color: var(--color-paper-2);
+		border-radius: var(--radius-sm);
+	}
+
+	.toc-mobile-summary {
+		list-style: none;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding: var(--space-xs) var(--space-sm);
+		font-family: var(--font-outlier);
+		font-size: var(--text-xs);
+		text-transform: uppercase;
+		letter-spacing: 0.06em;
+		color: var(--color-ink);
+		cursor: pointer;
+	}
+
+	.toc-mobile-summary::-webkit-details-marker {
+		display: none;
+	}
+
+	.toc-mobile[open] .toc-mobile-chevron {
+		transform: rotate(180deg);
+	}
+
+	.toc-mobile-list {
+		list-style: none;
+		margin: 0;
+		padding: 0 var(--space-sm) var(--space-sm);
+		border-top: 1px solid var(--color-rule);
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2xs);
+		padding-top: var(--space-xs);
+	}
+
+	.toc-mobile-link {
+		display: block;
+		font-size: var(--text-sm);
+		color: var(--color-ink-2);
+		text-decoration: none;
+		padding-block: 0.15rem;
+	}
+
+	.toc-mobile-link:hover {
+		color: var(--color-accent);
+	}
+
+	/* Desktop sticky TOC rail */
+	.toc-label {
+		margin: 0 0 var(--space-xs);
+		font-family: var(--font-outlier);
+		font-size: var(--text-xs);
+		text-transform: uppercase;
+		letter-spacing: 0.08em;
+		color: var(--color-muted);
+	}
+
+	.toc-list {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2xs);
+	}
+
+	.toc-link {
+		display: block;
+		font-size: var(--text-sm);
+		line-height: 1.4;
+		color: var(--color-ink-2);
+		text-decoration: none;
+		padding-left: var(--space-xs);
+		border-left: 2px solid transparent;
+		transition: color var(--dur-short) var(--ease-out), border-color var(--dur-short) var(--ease-out);
+	}
+
+	.toc-link:hover,
+	.toc-link.is-active {
+		color: var(--color-ink);
+		border-left-color: var(--color-accent);
+	}
+
+	/* Hide markdown H1 as it is rendered in article header */
+	.prose-content h1:first-child,
+	.prose-content h1:first-of-type {
+		display: none !important;
+	}
+
+	.prose-content {
+		max-width: 65ch;
+		font-size: var(--text-md);
+		line-height: 1.76;
+		color: var(--color-ink);
+		overflow-wrap: break-word;
+	}
+
+	.prose-content h2 {
+		font-family: var(--font-display);
+		font-style: normal;
+		font-weight: 600;
+		font-size: var(--text-2xl);
+		line-height: 1.2;
+		color: var(--color-ink);
+		margin: var(--space-xl) 0 var(--space-sm);
+		padding-bottom: var(--space-2xs);
+		border-bottom: 1px solid var(--color-rule);
+		scroll-margin-top: 4.5rem;
+	}
+
+	.prose-content h3 {
+		font-family: var(--font-display);
+		font-style: normal;
+		font-weight: 600;
+		font-size: var(--text-xl);
+		line-height: 1.25;
+		color: var(--color-ink);
+		margin: var(--space-lg) 0 var(--space-xs);
+		scroll-margin-top: 4.5rem;
+	}
+
+	.prose-content p {
+		margin: 0 0 var(--space-md);
+	}
+
+	.prose-content ul,
+	.prose-content ol {
+		margin: 0 0 var(--space-md);
+		padding-left: 1.4rem;
+	}
+
+	.prose-content ul {
+		list-style-type: disc;
+	}
+
+	.prose-content ol {
+		list-style-type: decimal;
+	}
+
+	.prose-content li {
+		margin-bottom: var(--space-2xs);
+	}
+
+	.prose-content a {
+		color: var(--color-ink);
+		text-decoration: underline;
+		text-decoration-color: var(--color-accent);
+		text-underline-offset: 3px;
+		transition: color var(--dur-short) var(--ease-out);
+	}
+
+	.prose-content a:hover {
+		color: var(--color-accent);
+	}
+
+	.prose-content blockquote {
+		margin: var(--space-lg) 0;
+		padding: var(--space-sm) var(--space-md);
+		border-left: 2px solid var(--color-accent);
+		background-color: var(--color-paper-2);
+		font-family: var(--font-display);
+		font-style: italic;
+		font-size: var(--text-lg);
+		line-height: 1.6;
+		color: var(--color-ink);
+	}
+
+	.prose-content blockquote p:last-child {
+		margin-bottom: 0;
+	}
+
+	.prose-content blockquote.citation-card {
+		margin: var(--space-md) 0;
+		padding: var(--space-md);
+		border: 1px solid var(--color-rule);
+		border-left: 3px solid var(--color-accent);
+		border-radius: var(--radius-sm);
+		background-color: var(--color-paper-2);
+		font-style: normal;
+	}
+
+	.prose-content blockquote.citation-card p {
+		margin-bottom: 0;
+	}
+
+	.prose-content blockquote.citation-card .citation-text {
+		font-family: var(--font-display);
+		font-style: italic;
+		font-size: var(--text-lg);
+		line-height: 1.6;
+		color: var(--color-ink);
+	}
+
+	.prose-content blockquote.citation-card .citation-source {
+		margin-top: var(--space-sm);
+		font-family: var(--font-outlier);
+		font-size: var(--text-xs);
+		color: var(--color-muted);
+	}
+
+	.prose-content img {
+		display: block;
+		max-width: 100%;
+		height: auto;
+		margin: var(--space-lg) auto;
+		border: 1px solid var(--color-rule);
+		border-radius: var(--radius-sm);
+	}
+
+	.prose-content img.lazy-image {
+		width: 100%;
+		background-color: var(--color-paper-2);
+		aspect-ratio: auto 16 / 9;
+		opacity: 0.45;
+		transition: opacity var(--dur-med) var(--ease-out);
+	}
+
+	.prose-content img.lazy-image.is-loaded {
+		opacity: 1;
+	}
+
+	.prose-content code {
+		font-family: var(--font-outlier);
+		font-size: 0.88em;
+		background-color: var(--color-paper-2);
+		border: 1px solid var(--color-rule);
+		border-radius: var(--radius-sm);
+		padding: 0.1rem 0.35rem;
+		color: var(--color-ink);
+		overflow-wrap: anywhere;
+	}
+
+	.prose-content pre {
+		margin: var(--space-lg) 0;
+		padding: var(--space-md);
+		background-color: var(--color-paper-2);
+		border: 1px solid var(--color-rule);
+		border-radius: var(--radius-sm);
+		overflow-x: auto;
+		font-size: var(--text-sm);
+		line-height: 1.6;
+	}
+
+	.prose-content pre code {
+		border: 0;
+		padding: 0;
+		background: transparent;
+	}
+
+	.prose-content table {
+		display: block;
+		width: 100%;
+		overflow-x: auto;
+		border-collapse: collapse;
+		margin: var(--space-lg) 0;
+		font-size: var(--text-sm);
+	}
+
+	.prose-content th,
+	.prose-content td {
+		border: 1px solid var(--color-rule);
+		padding: var(--space-2xs) var(--space-xs);
+		text-align: left;
+	}
+
+	.prose-content .heading-copy-link {
+		margin-left: var(--space-2xs);
+		font-family: var(--font-outlier);
+		font-size: var(--text-xs);
+		font-weight: 500;
+		color: var(--color-muted);
+		text-decoration: none;
+		vertical-align: middle;
+	}
+
+	.prose-content .heading-copy-link:hover {
+		color: var(--color-accent);
+	}
+
+	/* Article Footer */
+	.article-footer {
+		margin-top: var(--space-2xl);
+		padding-top: var(--space-lg);
+		border-top: 2px solid var(--color-rule-strong);
+	}
+
+	.footer-section-label {
+		margin: 0 0 var(--space-sm);
+		font-family: var(--font-outlier);
+		font-size: var(--text-xs);
+		text-transform: uppercase;
+		letter-spacing: 0.08em;
+		color: var(--color-muted);
+	}
+
+	.related-section {
+		margin-bottom: var(--space-lg);
+	}
+
+	.related-grid {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: var(--space-sm);
+	}
+
+	.related-card,
+	.pager-card {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2xs);
+		padding: var(--space-sm) var(--space-md);
+		border: 1px solid var(--color-rule);
+		background-color: var(--color-paper-2);
+		border-radius: var(--radius-sm);
+		text-decoration: none;
+		transition: border-color var(--dur-short) var(--ease-out);
+	}
+
+	.related-card:hover,
+	.pager-card:hover {
+		border-color: var(--color-accent);
+	}
+
+	.related-num,
+	.pager-label {
+		font-family: var(--font-outlier);
+		font-size: var(--text-xs);
+		color: var(--color-accent);
+		text-transform: uppercase;
+		letter-spacing: 0.06em;
+	}
+
+	.related-title,
+	.pager-title {
+		font-family: var(--font-display);
+		font-size: var(--text-md);
+		font-weight: 600;
+		line-height: 1.3;
+		color: var(--color-ink);
+	}
+
+	.pager-grid {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: var(--space-sm);
+	}
+
+	.pager-spacer {
+		display: none;
+	}
+
+	@media (min-width: 40rem) {
+		.sticky-issue-title {
+			display: block;
+		}
+
+		.sticky-reading-time {
+			display: none;
+		}
+
+		.article-dek {
+			font-size: var(--text-lg);
+		}
+
+		.related-grid {
+			grid-template-columns: repeat(3, minmax(0, 1fr));
+		}
+
+		.pager-grid {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+
+		.pager-next {
+			text-align: right;
+		}
+
+		.pager-spacer {
+			display: block;
+		}
+	}
+
+	@media (min-width: 60rem) {
+		.reader-layout.has-toc {
+			grid-template-columns: minmax(0, 13.5rem) minmax(0, 44rem);
+			gap: var(--space-2xl);
+			align-items: start;
+		}
+
+		.toc-desktop {
+			display: block;
+			position: sticky;
+			top: 4.5rem;
+			border-top: 2px solid var(--color-rule-strong);
+			padding-top: var(--space-sm);
+		}
+
+		.toc-mobile {
+			display: none;
+		}
+
+		.reader-article {
+			margin-inline: 0;
+		}
+
+		.prose-content .heading-copy-link {
+			opacity: 0;
+			transition: opacity var(--dur-short) var(--ease-out), color var(--dur-short) var(--ease-out);
+		}
+
+		.prose-content h2:hover .heading-copy-link,
+		.prose-content h3:hover .heading-copy-link,
+		.prose-content .heading-copy-link:focus-visible {
+			opacity: 1;
+		}
+	}
 </style>
