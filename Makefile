@@ -21,8 +21,7 @@ deploy: build
 	npx wrangler pages deploy dist --project-name weekly
 	
 dev:
-	# npm run dev
-	wrangler pages dev dist
+	wrangler pages dev -- npm run dev
 
 # Clean build artifacts
 clean:
