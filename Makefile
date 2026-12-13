@@ -21,7 +21,11 @@ deploy: build
 	npx wrangler pages deploy dist --project-name weekly
 	
 dev:
-	wrangler pages dev -- npm run dev
+	@mkdir -p dist
+	@wrangler pages dev --port 8788 & \
+	WRANGLER_PID=$$!; \
+	trap 'kill $$WRANGLER_PID 2>/dev/null || true' EXIT INT TERM; \
+	npm run dev
 
 # Clean build artifacts
 clean:
