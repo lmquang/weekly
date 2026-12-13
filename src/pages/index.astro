@@ -44,6 +44,7 @@ const processedIssues = sortedIssues.map((issue) => {
 						<div class="w-24 md:w-40 flex flex-col items-end text-right flex-shrink-0 pt-[7px]">
 							<h3 class="text-sm sm:text-base md:text-lg font-medium text-black dark:text-white group-hover:text-link transition-colors leading-none">Issue #{issueNumber}</h3>
 							<p class="text-[11px] md:text-xs text-gray-500 mt-2 uppercase tracking-wider">{issue.dateLabel ?? 'Weekly News'}</p>
+							<p class="hidden text-[11px] md:text-xs text-gray-400 dark:text-gray-500 mt-1 tracking-wider issue-view-count" data-slug={issue.id}></p>
 						</div>
 
 						{/* Center: Timeline Node */}
@@ -172,5 +173,25 @@ const processedIssues = sortedIssues.map((issue) => {
 				saveTimelineState();
 			}
 		}, true);
+
+		const viewCountEls = document.querySelectorAll('.issue-view-count[data-slug]');
+		if (viewCountEls.length > 0) {
+			fetch('/api/views')
+				.then((res) => (res.ok ? res.json() : null))
+				.then((data) => {
+					if (!data || typeof data.views !== 'object' || !data.views) return;
+					const formatter = new Intl.NumberFormat('vi-VN');
+					viewCountEls.forEach((el) => {
+						const slug = el.getAttribute('data-slug');
+						if (!slug) return;
+						const count = typeof data.views[slug] === 'number' ? data.views[slug] : 0;
+						el.textContent = `${formatter.format(count)} ${count === 1 ? 'view' : 'views'}`;
+						el.classList.remove('hidden');
+					});
+				})
+				.catch(() => {
+					// Keep hidden when API is unavailable.
+				});
+		}
 	</script>
 </Layout>
