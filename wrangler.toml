@@ -5,3 +5,9 @@ pages_build_output_dir = "./dist"
 
 [vars]
 # Add any environment variables here
+
+[[d1_databases]]
+binding = "DB"
+database_name = "weekly-views"
+database_id = "d3cc3244-1e1b-452d-857a-4b5dc196934d"
+migrations_dir = "migrations"

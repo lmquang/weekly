@@ -98,7 +98,7 @@ const relatedIssues = sortedIssues
         <span aria-hidden="true">←</span>
         <span>Back to timeline</span>
       </a>
-      <div class="flex items-center gap-3 mb-6">
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-2 mb-6">
         <span class="px-3 py-1 bg-black/5 dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-full text-[10px] font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">
           Issue
         </span>
@@ -109,6 +109,10 @@ const relatedIssues = sortedIssues
         <span class="text-gray-400 dark:text-gray-600">•</span>
         <span class="text-[10px] font-bold uppercase tracking-wider text-gray-400 dark:text-gray-500">
           Đọc {readingTime} phút
+        </span>
+        <span id="view-count-wrap" class="hidden items-center gap-3" data-slug={issue.id}>
+          <span class="text-gray-400 dark:text-gray-600">•</span>
+          <span id="view-count" class="text-[10px] font-bold uppercase tracking-wider text-gray-400 dark:text-gray-500"></span>
         </span>
       </div>
       <h1 class="text-3xl sm:text-4xl md:text-6xl font-medium tracking-tight leading-tight mb-0 text-black dark:text-white">
@@ -239,6 +243,45 @@ const relatedIssues = sortedIssues
       updateReadingProgress();
       window.addEventListener('scroll', updateReadingProgress, { passive: true });
       window.addEventListener('resize', updateReadingProgress);
+
+      const viewCountWrap = document.getElementById('view-count-wrap');
+      const viewCountEl = document.getElementById('view-count');
+      const postSlug = viewCountWrap?.dataset.slug;
+
+      if (viewCountWrap && viewCountEl && postSlug) {
+        const storageKey = `weekly:viewed:${postSlug}`;
+        const viewTtlMs = 24 * 60 * 60 * 1000;
+        let alreadyViewed = false;
+
+        try {
+          const lastViewed = Number(localStorage.getItem(storageKey));
+          alreadyViewed = Number.isFinite(lastViewed) && Date.now() - lastViewed < viewTtlMs;
+        } catch {
+          // Ignore storage errors in restricted browsing modes.
+        }
+
+        const method = alreadyViewed ? 'GET' : 'POST';
+        fetch(`/api/views/${encodeURIComponent(postSlug)}`, { method })
+          .then((res) => (res.ok ? res.json() : null))
+          .then((data: { views?: number } | null) => {
+            if (!data || typeof data.views !== 'number') return;
+
+            if (!alreadyViewed) {
+              try {
+                localStorage.setItem(storageKey, String(Date.now()));
+              } catch {
+                // Ignore storage errors.
+              }
+            }
+
+            viewCountEl.textContent = `${new Intl.NumberFormat('vi-VN').format(data.views)} lượt xem`;
+            viewCountWrap.classList.remove('hidden');
+            viewCountWrap.classList.add('inline-flex');
+          })
+          .catch(() => {
+            // Keep hidden when API is unavailable (e.g. local Astro dev server).
+          });
+      }
     </script>
 
     <footer class="mt-20 sm:mt-24 pt-8 sm:pt-12 border-t border-black/5 dark:border-white/5">

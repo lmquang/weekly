@@ -30,3 +30,6 @@ pnpm-debug.log*
 
 # python
 __pycache__
+
+# agent
+!AGENTS.md
