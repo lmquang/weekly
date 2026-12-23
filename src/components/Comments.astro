@@ -1,0 +1,300 @@
+---
+interface Props {
+	slug: string;
+}
+
+const { slug } = Astro.props;
+// Cloudflare's public "always passes" test key is used in local dev only.
+const siteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || (import.meta.env.DEV ? '1x00000000000000000000AA' : '');
+---
+
+{siteKey && (
+<section id="comments" class="comments" aria-labelledby="comments-title" data-slug={slug} data-sitekey={siteKey}>
+	<h2 id="comments-title" class="comments-title">
+		Bình luận <span id="comments-count" class="comments-count"></span>
+	</h2>
+
+	<form id="comment-form" class="comment-form">
+		<label class="comment-label" for="comment-name">Tên <span class="comment-hint">(không bắt buộc)</span></label>
+		<input id="comment-name" name="name" type="text" class="comment-input" maxlength="50" autocomplete="nickname" placeholder="Ẩn danh" />
+
+		<label class="comment-label" for="comment-body">Bình luận</label>
+		<textarea id="comment-body" name="body" class="comment-input comment-textarea" rows="4" maxlength="2000" required placeholder="Bạn nghĩ gì về số này?"></textarea>
+		<p class="comment-counter"><span id="comment-length">0</span>/2000</p>
+
+		<input name="website" type="text" class="comment-trap" tabindex="-1" autocomplete="off" aria-hidden="true" />
+		<div id="comment-captcha" class="comment-captcha"></div>
+
+		<div class="comment-actions">
+			<p class="comment-hint">Bình luận sẽ hiện sau khi được duyệt.</p>
+			<button type="submit" class="btn-primary">Gửi bình luận</button>
+		</div>
+
+		<p id="comment-status" class="comment-status" role="status" hidden></p>
+	</form>
+
+	<ol id="comment-list" class="comment-list"></ol>
+	<p id="comment-empty" class="comment-empty" hidden></p>
+
+	<template id="comment-template">
+		<li class="comment-item">
+			<p class="comment-meta">
+				<span class="comment-author"></span>
+				<span class="comment-date"></span>
+			</p>
+			<p class="comment-text"></p>
+		</li>
+	</template>
+</section>
+)}
+
+<script>
+	interface Turnstile {
+		render(container: HTMLElement, options: Record<string, unknown>): string;
+		getResponse(widgetId: string): string | undefined;
+		reset(widgetId: string): void;
+	}
+
+	const section = document.getElementById('comments');
+
+	if (section) {
+		const form = document.getElementById('comment-form') as HTMLFormElement;
+		const body = document.getElementById('comment-body') as HTMLTextAreaElement;
+		const button = form.querySelector('button') as HTMLButtonElement;
+		const captcha = document.getElementById('comment-captcha') as HTMLElement;
+		const status = document.getElementById('comment-status') as HTMLElement;
+		const length = document.getElementById('comment-length') as HTMLElement;
+		const empty = document.getElementById('comment-empty') as HTMLElement;
+		const template = document.getElementById('comment-template') as HTMLTemplateElement;
+		const endpoint = `/api/comments/${encodeURIComponent(section.dataset.slug ?? '')}`;
+		let widgetId: string | undefined;
+
+		const getTurnstile = () => (window as unknown as { turnstile?: Turnstile }).turnstile;
+
+		const showStatus = (message: string) => {
+			status.textContent = message;
+			status.hidden = false;
+		};
+
+		const loadComments = async () => {
+			try {
+				const response = await fetch(endpoint);
+				if (!response.ok) throw new Error(String(response.status));
+				const { comments } = (await response.json()) as {
+					comments: { name: string; body: string; createdAt: string }[];
+				};
+
+				for (const comment of comments) {
+					const item = template.content.cloneNode(true) as DocumentFragment;
+					const set = (selector: string, value: string) => (item.querySelector(selector)!.textContent = value);
+					set('.comment-author', comment.name || 'Ẩn danh');
+					// D1 stores UTC as "YYYY-MM-DD HH:MM:SS".
+					set('.comment-date', `· ${new Date(`${comment.createdAt.replace(' ', 'T')}Z`).toLocaleDateString('vi-VN')}`);
+					set('.comment-text', comment.body);
+					document.getElementById('comment-list')!.append(item);
+				}
+
+				document.getElementById('comments-count')!.textContent = `(${comments.length})`;
+				empty.textContent = 'Chưa có bình luận nào. Hãy là người đầu tiên.';
+				empty.hidden = comments.length > 0;
+			} catch {
+				empty.textContent = 'Không tải được bình luận.';
+				empty.hidden = false;
+			}
+		};
+
+		const loadCaptcha = () => {
+			const script = document.createElement('script');
+			script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+			script.async = true;
+			script.onload = () => {
+				widgetId = getTurnstile()?.render(captcha, {
+					sitekey: section.dataset.sitekey,
+					theme: document.documentElement.classList.contains('dark') ? 'dark' : 'light',
+				});
+			};
+			script.onerror = () => showStatus('Không tải được ô xác minh. Hãy tải lại trang.');
+			document.head.append(script);
+		};
+
+		// Load nothing until the reader gets near the comments.
+		const observer = new IntersectionObserver(
+			([entry]) => {
+				if (!entry.isIntersecting) return;
+				observer.disconnect();
+				loadComments();
+				loadCaptcha();
+			},
+			{ rootMargin: '400px' }
+		);
+		observer.observe(section);
+
+		body.addEventListener('input', () => {
+			length.textContent = String(body.value.length);
+			status.hidden = true;
+		});
+
+		const errors: Record<string, string> = {
+			captcha_failed: 'Xác minh không thành công. Hãy thử lại.',
+			rate_limited: 'Bạn gửi quá nhanh. Hãy thử lại sau ít phút.',
+			invalid_input: 'Nội dung không hợp lệ.',
+		};
+
+		form.addEventListener('submit', async (event) => {
+			event.preventDefault();
+			if (!body.value.trim()) return showStatus('Bạn chưa nhập nội dung.');
+			const token = widgetId && getTurnstile()?.getResponse(widgetId);
+			if (!token) return showStatus('Đang xác minh, hãy đợi một chút rồi gửi lại.');
+
+			button.disabled = true;
+			try {
+				const response = await fetch(endpoint, {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({ ...Object.fromEntries(new FormData(form)), token }),
+				});
+				if (response.ok) {
+					form.reset();
+					length.textContent = '0';
+					showStatus('Đã nhận bình luận. Bình luận sẽ hiện sau khi được duyệt.');
+				} else {
+					const data = (await response.json().catch(() => ({}))) as { error?: string };
+					showStatus(errors[data.error ?? ''] ?? 'Không gửi được. Hãy thử lại sau.');
+				}
+			} catch {
+				showStatus('Không gửi được. Hãy kiểm tra kết nối mạng.');
+			} finally {
+				button.disabled = false;
+				// A token works once.
+				if (widgetId) getTurnstile()?.reset(widgetId);
+			}
+		});
+	}
+</script>
+
+<style>
+	/* Hallmark · genre: editorial · design-system: design.md */
+	.comments {
+		margin-block: var(--space-xl);
+		border-top: 2px solid var(--color-rule-strong);
+		padding-top: var(--space-md);
+	}
+
+	.comments-title {
+		margin: 0 0 var(--space-md);
+		font-size: var(--text-xl);
+		color: var(--color-ink);
+	}
+
+	.comments-count,
+	.comment-hint,
+	.comment-counter {
+		color: var(--color-muted);
+		font-weight: 400;
+	}
+
+	.comment-form {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2xs);
+	}
+
+	.comment-label {
+		font-size: var(--text-sm);
+		font-weight: 600;
+		color: var(--color-ink);
+	}
+
+	.comment-input {
+		width: 100%;
+		box-sizing: border-box;
+		font-family: var(--font-body);
+		font-size: 1rem; /* below 16px iOS zooms on focus */
+		color: var(--color-ink);
+		background-color: var(--color-paper-2);
+		border: 1px solid var(--color-rule);
+		border-radius: var(--radius-sm);
+		padding: 0.6rem 0.75rem;
+	}
+
+	.comment-textarea {
+		resize: vertical;
+		min-height: 7rem;
+	}
+
+	.comment-counter {
+		margin: 0;
+		text-align: right;
+		font-family: var(--font-outlier);
+		font-size: var(--text-xs);
+	}
+
+	.comment-captcha {
+		min-height: 65px;
+	}
+
+	.comment-trap {
+		position: absolute;
+		left: -9999px;
+	}
+
+	.comment-actions {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-xs);
+	}
+
+	.comment-hint {
+		margin: 0;
+		font-size: var(--text-sm);
+	}
+
+	.comment-status {
+		margin: 0;
+		padding: var(--space-xs) var(--space-sm);
+		border: 1px solid var(--color-accent);
+		border-radius: var(--radius-sm);
+		background-color: var(--color-paper-2);
+		font-size: var(--text-sm);
+	}
+
+	.comment-list {
+		list-style: none;
+		margin: var(--space-lg) 0 0;
+		padding: 0;
+	}
+
+	.comment-item {
+		padding-block: var(--space-sm);
+		border-top: 1px solid var(--color-rule);
+	}
+
+	.comment-meta {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2xs);
+		margin: 0 0 var(--space-3xs);
+		font-family: var(--font-outlier);
+		font-size: var(--text-xs);
+		color: var(--color-muted);
+	}
+
+	.comment-author {
+		color: var(--color-ink);
+		font-weight: 600;
+		overflow-wrap: anywhere;
+	}
+
+	.comment-text {
+		margin: 0;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+
+	.comment-empty {
+		margin: var(--space-lg) 0 0;
+		color: var(--color-muted);
+	}
+</style>
