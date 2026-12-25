@@ -26,7 +26,6 @@ const siteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || (import.meta.env.DE
 		<div id="comment-captcha" class="comment-captcha"></div>
 
 		<div class="comment-actions">
-			<p class="comment-hint">Bình luận sẽ hiện sau khi được duyệt.</p>
 			<button type="submit" class="btn-primary">Gửi bình luận</button>
 		</div>
 
@@ -242,12 +241,11 @@ const siteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || (import.meta.env.DE
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		justify-content: space-between;
+		justify-content: flex-end;
 		gap: var(--space-xs);
 	}
 
 	.comment-hint {
-		margin: 0;
 		font-size: var(--text-sm);
 	}
 
