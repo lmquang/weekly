@@ -1,4 +1,4 @@
-.PHONY: install build deploy all clean deploy-if-configured comments-pending comments-list comments-approve comments-hide comments-delete comments-migrate
+.PHONY: install build deploy all clean deploy-if-configured admin admin-worker-dev admin-worker-deploy comments-pending comments-list comments-approve comments-hide comments-delete comments-migrate
 
 # Install dependencies
 install:
@@ -30,6 +30,17 @@ dev:
 # Clean build artifacts
 clean:
 	rm -rf dist .wrangler/deploy
+
+# Local-only web dashboard for moderating comments and managing views (never deployed).
+admin:
+	@LOCAL="$(LOCAL)" PORT="$(PORT)" node scripts/admin.mjs
+
+# Isolated Cloudflare Worker admin dashboard (admin.techmemo.cc, behind Cloudflare Access + WARP/Gateway).
+admin-worker-dev:
+	npx wrangler dev -c workers/admin/wrangler.jsonc --persist-to .wrangler/state --port 8789 --var DEV_BYPASS_ACCESS:1
+
+admin-worker-deploy:
+	npx wrangler deploy -c workers/admin/wrangler.jsonc
 
 # Comment moderation (see COMMENTS.md). Targets production; add LOCAL=1 for the local database.
 D1_TARGET = $(if $(LOCAL),--local,--remote)

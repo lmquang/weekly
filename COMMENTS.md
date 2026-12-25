@@ -6,6 +6,19 @@ Readers can comment on an issue without an account. A comment stays hidden until
 
 There are no notifications, so check the queue from time to time.
 
+### Local admin dashboard
+
+Run a local web UI to moderate comments (single or bulk approve/hide/delete) and inspect or edit post views:
+
+```sh
+make admin           # connects to production D1 (--remote)
+make admin LOCAL=1   # connects to local D1 (--local)
+```
+
+Opens at <http://127.0.0.1:4322> (override with `PORT=4323`). You can also switch between Production and Local D1 in the header. The script lives in `scripts/admin.mjs`, binds strictly to `127.0.0.1`, and is never bundled or deployed to `techmemo.cc`.
+
+### CLI commands
+
 | Task | Command |
 | --- | --- |
 | Show the queue | `make comments-pending` |
@@ -28,6 +41,8 @@ You can also run SQL in the Cloudflare dashboard: Storage & databases → D1 →
 | --- | --- |
 | UI | `src/components/Comments.astro` |
 | API (`GET`, `POST /api/comments/issue-N`) | `functions/api/comments/[slug].ts` |
+| Local Admin (`127.0.0.1:4322`) | `scripts/admin.mjs` |
+| Edge Admin Worker (`admin.techmemo.cc`) | `workers/admin/` |
 | Table | `migrations/0002_create_comments.sql` |
 
 Spam protection:
@@ -53,6 +68,40 @@ Production is set up once:
 - The deploy workflow does not run migrations. Run `make comments-migrate` before deploying a new one.
 - Without the site key at build time, the comment section is not rendered. For `make deploy`, export `PUBLIC_TURNSTILE_SITE_KEY` first, or the deploy removes the section.
 - A new secret takes effect on the next deploy.
+
+## Edge Admin Worker (`admin.techmemo.cc`)
+
+`workers/admin/` is a standalone Cloudflare Worker bound to the same `weekly-views` D1 database, isolated from the public Pages site (`workers_dev: false`, `preview_urls: false`) and protected by **Cloudflare Zero Trust (Access + WARP / Gateway)** plus in-Worker RS256 verification of `Cf-Access-Jwt-Assertion`.
+
+### 1. Create the Cloudflare Access + Gateway policy
+
+1. Open **Cloudflare One (Zero Trust)** → **Access** → **Applications** → **Add an application** → **Self-hosted**.
+2. Set **Application domain** to `admin.techmemo.cc` (leave path empty so the entire hostname is protected).
+3. Add an **Allow** policy (or attach your existing reusable allow policy):
+   - **Include**: `Emails` → your admin email address.
+   - *(Optional)* **Require**: `WARP` or `Gateway` if your admin devices are enrolled in the Cloudflare One / WARP client.
+4. Save the application and copy its **Application Audience (AUD) Tag** from the Overview tab. Note your Zero Trust **Team domain** (`<your-team>.cloudflareaccess.com`, found under **Settings** → **Custom Pages**).
+
+### 2. Deploy the Worker and set Access secrets
+
+```sh
+make admin-worker-deploy
+npx wrangler secret put CF_ACCESS_TEAM_DOMAIN -c workers/admin/wrangler.jsonc
+npx wrangler secret put CF_ACCESS_AUD -c workers/admin/wrangler.jsonc
+```
+
+- `CF_ACCESS_TEAM_DOMAIN` accepts `<your-team>` or `https://<your-team>.cloudflareaccess.com`.
+- Until both secrets are set, the Worker fails closed (`503` / `403`).
+- `custom_domain: true` in `workers/admin/wrangler.jsonc` automatically provisions the `admin.techmemo.cc` DNS record and TLS certificate on the `techmemo.cc` zone.
+
+### 3. Local Worker development
+
+```sh
+make comments-migrate LOCAL=1
+make admin-worker-dev
+```
+
+Opens at <http://127.0.0.1:8789> against local D1 (`DEV_BYPASS_ACCESS=1` only works on `localhost` / `127.0.0.1`).
 
 ## Local development
 
