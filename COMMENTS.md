@@ -39,11 +39,13 @@ You can also run SQL in the Cloudflare dashboard: Storage & databases → D1 →
 
 | Part | File |
 | --- | --- |
-| UI | `src/components/Comments.astro` |
-| API (`GET`, `POST /api/comments/issue-N`) | `functions/api/comments/[slug].ts` |
+| Comments UI | `src/components/Comments.astro` |
+| Comments API (`GET`, `POST /api/comments/issue-N`) | `functions/api/comments/[slug].ts` |
+| Reactions UI (Like / Dislike) | `src/components/Reactions.astro` |
+| Reactions API (`GET`, `POST /api/reactions/issue-N`) | `functions/api/reactions/[slug].ts` |
 | Local Admin (`127.0.0.1:4322`) | `scripts/admin.mjs` |
 | Edge Admin Worker (`admin.techmemo.cc`) | `workers/admin/` |
-| Table | `migrations/0002_create_comments.sql` |
+| Tables | `migrations/0002_create_comments.sql`, `migrations/0003_create_post_reactions.sql` |
 
 Spam protection:
 
@@ -52,7 +54,7 @@ Spam protection:
 - At most 3 comments per IP address in 10 minutes.
 - Name up to 50 characters, comment up to 2000. Shown as plain text only.
 
-The database stores a keyed hash of the IP address, not the address itself.
+The database stores a keyed hash of the IP address, not the address itself. For Like / Dislike reactions (`post_reactions`), each voter is identified by an HMAC-signed `HttpOnly` cookie (`weekly_vid`, scoped to `Path=/api/reactions`) hashed into `voter_hash`, while `ip_hash` enforces per-IP rate limits (at most 10 distinct voters per IP per issue, 25 across all issues per 10 minutes).
 
 ## Setup
 

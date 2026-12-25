@@ -2,6 +2,7 @@
 import { getCollection, render } from 'astro:content';
 import Layout from '../../layouts/Layout.astro';
 import Comments from '../../components/Comments.astro';
+import Reactions from '../../components/Reactions.astro';
 import {
 	getIssueImage,
 	getIssueNumber,
@@ -205,6 +206,8 @@ const relatedIssues = sortedIssues
 			<div class="prose-content">
 				<Content />
 			</div>
+
+			<Reactions slug={issue.id} />
 
 			<Comments slug={issue.id} />
 

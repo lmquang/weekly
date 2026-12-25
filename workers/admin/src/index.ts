@@ -313,13 +313,17 @@ const fetchIssuesMeta = async (siteOrigin: string): Promise<Map<string, IssueMet
 };
 
 const handleDashboardGet = async (env: Env): Promise<Response> => {
-	const [issuesMap, batchResults] = await Promise.all([
+	const [issuesMap, batchResults, reactionRows] = await Promise.all([
 		fetchIssuesMeta(env.SITE_ORIGIN || 'https://techmemo.cc'),
 		env.DB.batch([
 			env.DB.prepare('SELECT slug, views, updated_at FROM post_views ORDER BY views DESC'),
 			env.DB.prepare('SELECT id, slug, status, name, body, created_at FROM comments ORDER BY id DESC LIMIT 500'),
 			env.DB.prepare('SELECT slug, status, COUNT(*) AS count FROM comments GROUP BY slug, status'),
 		]),
+		env.DB.prepare('SELECT slug, reaction, COUNT(*) AS count FROM post_reactions GROUP BY slug, reaction')
+			.all<{ slug: string; reaction: string; count: number }>()
+			.then((r) => r.results)
+			.catch(() => [] as { slug: string; reaction: string; count: number }[]),
 	]);
 
 	const viewRows = (batchResults[0]?.results ?? []) as { slug: string; views: number; updated_at: string }[];
@@ -353,13 +357,30 @@ const handleDashboardGet = async (env: Env): Promise<Response> => {
 
 	const allSlugs = new Set<string>([...issuesMap.keys()]);
 	const viewsBySlug = new Map<string, { views: number; updatedAt: string }>();
+	const reactionsBySlug = new Map<string, { likes: number; dislikes: number }>();
 	let totalViews = 0;
+	let totalLikes = 0;
+	let totalDislikes = 0;
 
 	for (const row of viewRows) {
 		const slug = String(row.slug || '');
 		const views = Number(row.views) || 0;
 		totalViews += views;
 		viewsBySlug.set(slug, { views, updatedAt: String(row.updated_at || '') });
+		allSlugs.add(slug);
+	}
+	for (const row of reactionRows) {
+		const slug = String(row.slug || '');
+		const count = Number(row.count) || 0;
+		const entry = reactionsBySlug.get(slug) ?? { likes: 0, dislikes: 0 };
+		if (row.reaction === 'like') {
+			entry.likes += count;
+			totalLikes += count;
+		} else if (row.reaction === 'dislike') {
+			entry.dislikes += count;
+			totalDislikes += count;
+		}
+		reactionsBySlug.set(slug, entry);
 		allSlugs.add(slug);
 	}
 	for (const slug of commentCountsBySlug.keys()) {
@@ -370,12 +391,15 @@ const handleDashboardGet = async (env: Env): Promise<Response> => {
 		const meta = issuesMap.get(slug);
 		const numMatch = /^issue-(\d+)$/.exec(slug);
 		const v = viewsBySlug.get(slug);
+		const r = reactionsBySlug.get(slug) ?? { likes: 0, dislikes: 0 };
 		const c = commentCountsBySlug.get(slug) ?? { pending: 0, approved: 0 };
 		return {
 			slug,
 			number: meta?.number ?? (numMatch ? Number.parseInt(numMatch[1], 10) : 0),
 			title: meta?.title ?? slug,
 			views: v?.views ?? 0,
+			likes: r.likes,
+			dislikes: r.dislikes,
 			tracked: Boolean(v),
 			updatedAt: v?.updatedAt ?? '',
 			pendingComments: c.pending,
@@ -402,6 +426,8 @@ const handleDashboardGet = async (env: Env): Promise<Response> => {
 		fetchedAt: new Date().toISOString(),
 		summary: {
 			totalViews,
+			totalLikes,
+			totalDislikes,
 			trackedIssues: viewRows.length,
 			totalIssues: issuesMap.size || views.length,
 			pendingComments,
@@ -486,6 +512,22 @@ const handleViewsAction = async (request: Request, env: Env): Promise<Response> 
 	}
 
 	return jsonResponse({ error: 'Invalid views action' }, 400);
+};
+
+const handleReactionsAction = async (request: Request, env: Env): Promise<Response> => {
+	const body = await readBoundedJson<{ action?: unknown; slug?: unknown }>(request);
+	const slug = typeof body.slug === 'string' ? body.slug.trim() : '';
+	if (!SLUG_PATTERN.test(slug)) {
+		return jsonResponse({ error: 'Invalid slug (expected issue-N)' }, 400);
+	}
+	if (body.action !== 'reset') {
+		return jsonResponse({ error: 'Invalid reactions action' }, 400);
+	}
+	const result = await env.DB.prepare('DELETE FROM post_reactions WHERE slug = ? RETURNING slug')
+		.bind(slug)
+		.all<{ slug: string }>();
+	logEvent('INFO', 'admin.reactions.reset', request, { slug, deleted: result.results.length });
+	return jsonResponse({ ok: true, deleted: result.results.length });
 };
 
 const renderHtml = (identity: AccessIdentity, siteOrigin: string, nonce: string): string => `<!doctype html>
@@ -678,7 +720,7 @@ const renderHtml = (identity: AccessIdentity, siteOrigin: string, nonce: string)
 
 		.ledger {
 			display: grid;
-			grid-template-columns: repeat(4, minmax(0, 1fr));
+			grid-template-columns: repeat(5, minmax(0, 1fr));
 			border-bottom: 1px solid var(--color-rule);
 		}
 
@@ -1044,12 +1086,11 @@ const renderHtml = (identity: AccessIdentity, siteOrigin: string, nonce: string)
 			.ledger {
 				grid-template-columns: repeat(2, minmax(0, 1fr));
 			}
-			.ledger-cell:nth-child(3) {
+			.ledger-cell:nth-child(odd) {
 				padding-left: 0;
 				border-left: 0;
 			}
-			.ledger-cell:nth-child(1),
-			.ledger-cell:nth-child(2) {
+			.ledger-cell:nth-child(-n+4) {
 				border-bottom: 1px solid var(--color-rule);
 			}
 			.comment-row {
@@ -1070,7 +1111,7 @@ const renderHtml = (identity: AccessIdentity, siteOrigin: string, nonce: string)
 					<span>Tech Memo · Admin</span>
 					<span id="identity-pill" class="kicker-identity"></span>
 				</p>
-				<h1 class="masthead-title">Comments &amp; Views</h1>
+				<h1 class="masthead-title">Comments, Reactions &amp; Views</h1>
 			</div>
 			<div class="masthead-controls">
 				<button type="button" id="refresh-btn" class="btn">Refresh</button>
@@ -1091,6 +1132,11 @@ const renderHtml = (identity: AccessIdentity, siteOrigin: string, nonce: string)
 				<p class="ledger-sub">public comments</p>
 			</div>
 			<div class="ledger-cell">
+				<p class="ledger-label">Reactions</p>
+				<p id="stat-reactions" class="ledger-value">—</p>
+				<p class="ledger-sub">likes / dislikes</p>
+			</div>
+			<div class="ledger-cell">
 				<p class="ledger-label">Total Views</p>
 				<p id="stat-views" class="ledger-value">—</p>
 				<p class="ledger-sub">all tracked issues</p>
@@ -1109,7 +1155,7 @@ const renderHtml = (identity: AccessIdentity, siteOrigin: string, nonce: string)
 		<div class="tabs-bar">
 			<div class="tabs" role="tablist">
 				<button type="button" class="tab-btn" role="tab" id="tab-comments" aria-selected="true" data-tab="comments">Comments</button>
-				<button type="button" class="tab-btn" role="tab" id="tab-views" aria-selected="false" data-tab="views">Views</button>
+				<button type="button" class="tab-btn" role="tab" id="tab-views" aria-selected="false" data-tab="views">Views &amp; Reactions</button>
 			</div>
 			<span id="sync-meta" class="sync-meta">Loading…</span>
 		</div>
@@ -1150,10 +1196,13 @@ const renderHtml = (identity: AccessIdentity, siteOrigin: string, nonce: string)
 				<div class="toolbar-group">
 					<button type="button" class="chip is-active" data-views-filter="all">All issues</button>
 					<button type="button" class="chip" data-views-filter="tracked">With views &gt; 0</button>
+					<button type="button" class="chip" data-views-filter="reacted">With reactions</button>
 				</div>
 				<div class="toolbar-group">
 					<select id="views-sort" class="select" aria-label="Sort issues">
 						<option value="views">Sort: Views ↓</option>
+						<option value="likes">Sort: Likes ↓</option>
+						<option value="dislikes">Sort: Dislikes ↓</option>
 						<option value="number">Sort: Issue # ↓</option>
 						<option value="updated">Sort: Recently updated ↓</option>
 						<option value="comments">Sort: Comments ↓</option>
@@ -1168,6 +1217,8 @@ const renderHtml = (identity: AccessIdentity, siteOrigin: string, nonce: string)
 						<tr>
 							<th>Issue</th>
 							<th class="num">Views</th>
+							<th class="num">Likes</th>
+							<th class="num">Dislikes</th>
 							<th class="num">Comments</th>
 							<th class="num">Updated</th>
 							<th class="num">Actions</th>
@@ -1300,10 +1351,13 @@ const renderHtml = (identity: AccessIdentity, siteOrigin: string, nonce: string)
 			const q = state.viewsSearch.trim().toLowerCase();
 			const filtered = state.data.views.filter((v) => {
 				if (state.viewsFilter === 'tracked' && v.views <= 0) return false;
+				if (state.viewsFilter === 'reacted' && (v.likes || 0) + (v.dislikes || 0) <= 0) return false;
 				if (!q) return true;
 				return v.slug.toLowerCase().includes(q) || v.title.toLowerCase().includes(q);
 			});
 			filtered.sort((a, b) => {
+				if (state.viewsSort === 'likes') return (b.likes || 0) - (a.likes || 0) || b.views - a.views;
+				if (state.viewsSort === 'dislikes') return (b.dislikes || 0) - (a.dislikes || 0) || b.views - a.views;
 				if (state.viewsSort === 'number') return b.number - a.number;
 				if (state.viewsSort === 'updated') return (b.updatedAt || '').localeCompare(a.updatedAt || '') || b.views - a.views;
 				if (state.viewsSort === 'comments') {
@@ -1359,6 +1413,23 @@ const renderHtml = (identity: AccessIdentity, siteOrigin: string, nonce: string)
 				state.editingSlug = null;
 				await loadDashboard({ silentNotice: true });
 				showNotice(action === 'set' ? 'Updated ' + slug + ' views to ' + fmtNum(views) + '.' : 'Reset views for ' + slug + '.');
+			} catch (err) {
+				showNotice(err.message, 'error');
+			} finally {
+				setBusy(false);
+			}
+		};
+
+		const runReactionsReset = async (slug) => {
+			if (!window.confirm('Clear all likes/dislikes for ' + slug + '?')) return;
+			try {
+				setBusy(true);
+				const res = await apiFetch('/api/reactions/action', {
+					method: 'POST',
+					body: JSON.stringify({ action: 'reset', slug }),
+				});
+				await loadDashboard({ silentNotice: true });
+				showNotice('Cleared ' + fmtNum(res.deleted) + ' vote(s) for ' + slug + '.');
 			} catch (err) {
 				showNotice(err.message, 'error');
 			} finally {
@@ -1559,9 +1630,17 @@ const renderHtml = (identity: AccessIdentity, siteOrigin: string, nonce: string)
 							el('button', {
 								type: 'button',
 								className: 'btn btn-sm btn-danger',
-								textContent: 'Reset',
+								textContent: 'Reset views',
 								disabled: state.loading,
 								onClick: () => runViewsAction('delete', item.slug),
+							}),
+						((item.likes || 0) + (item.dislikes || 0) > 0) &&
+							el('button', {
+								type: 'button',
+								className: 'btn btn-sm btn-danger',
+								textContent: 'Clear votes',
+								disabled: state.loading,
+								onClick: () => runReactionsReset(item.slug),
 							}),
 					]);
 				}
@@ -1599,6 +1678,8 @@ const renderHtml = (identity: AccessIdentity, siteOrigin: string, nonce: string)
 						),
 					]),
 					el('td', { className: 'num' }, [viewsCellContent]),
+					el('td', { className: 'num', textContent: fmtNum(item.likes || 0) }),
+					el('td', { className: 'num', textContent: fmtNum(item.dislikes || 0) }),
 					el('td', { className: 'num' }, [commentsCell]),
 					el('td', { className: 'num', textContent: fmtDate(item.updatedAt) }),
 					el('td', { className: 'num' }, [actionCellContent]),
@@ -1615,6 +1696,7 @@ const renderHtml = (identity: AccessIdentity, siteOrigin: string, nonce: string)
 			pendingEl.textContent = fmtNum(s.pendingComments);
 			pendingEl.classList.toggle('is-pending-hot', s.pendingComments > 0);
 			document.getElementById('stat-approved').textContent = fmtNum(s.approvedComments);
+			document.getElementById('stat-reactions').textContent = fmtNum(s.totalLikes || 0) + ' / ' + fmtNum(s.totalDislikes || 0);
 			document.getElementById('stat-views').textContent = fmtNum(s.totalViews);
 			document.getElementById('stat-issues').textContent = fmtNum(s.trackedIssues);
 			document.getElementById('stat-issues-sub').textContent = 'of ' + fmtNum(s.totalIssues) + ' published';
@@ -1793,6 +1875,10 @@ export default {
 
 					if (url.pathname === '/api/views/action') {
 						return await handleViewsAction(request, env);
+					}
+
+					if (url.pathname === '/api/reactions/action') {
+						return await handleReactionsAction(request, env);
 					}
 				}
 			}
